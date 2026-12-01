@@ -230,22 +230,27 @@ def test_recenter_overlay_flow(qt):
             self.recentered += 1
             return self.result
 
-    # Success path: adjusts height, trigger starts recenter, saves geometry and reaches DONE
+    # Success path: always centered at (0, 1), ignores sticks, trigger starts recenter, reaches DONE without saving geometry
     rt = RecenterRuntime({0: {"gaze": "ok"}, 1: {"gaze": "ok"}})
     x, sfx = FakeXr(), FakeSound()
     h = X.HeadsetCalibration(rt, mode="recenter", sound=sfx)
     assert h.state == X.CAPTURE and h.current_point() == 0
-    assert "Recenter eyes" == h.text_lines()[0][0]
+    assert (h.geometry.y, h.geometry.scale) == (0.0, 1.0)
+    lines = h.text_lines()
+    assert "Recenter eyes" == lines[0][0]
+    assert all("stick" not in t.lower() and "height" not in t.lower() and "close" not in t.lower() for t, _, _ in lines)
     quads = h.layout(x, "main", "glow", "text", 0.0)
     assert [q[0] for q in quads] == ["main", "glow", "text"]
-    h.handle_input(x, (0.0, 1.0, (0.0, 0.0), (False, False)), 0.05, 0.0)
-    assert h.geometry.y > Y
+    assert quads[0][1:4] == (0.0, 0.0, -G.DISTANCE_M)
+    assert quads[1][1:4] == pytest.approx((0.0, 0.0, -G.DISTANCE_M + 0.005))
+    h.handle_input(x, (1.0, 1.0, (0.0, 0.0), (False, False)), 0.05, 0.0)
+    assert (h.geometry.y, h.geometry.scale) == (0.0, 1.0)
     press(h, x, inp_hand=0)
     assert h.state == X.PREPARING
     assert sfx.played == ["trigger"]
     h._prep.join(2)
     h._prepared(x, now=5.0)
-    assert rt.recentered == 1 and rt.geometry == (h.geometry.y, h.geometry.scale)
+    assert rt.recentered == 1 and rt.geometry is None
     assert h.state == X.DONE and h.done_at == 5.0 + X.DONE_CLOSE_S
     assert x.pulses == [0]
     assert sfx.played == ["trigger", "done"]
