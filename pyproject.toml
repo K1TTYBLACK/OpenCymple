@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "opencymple-linux"
-version = "0.2.1"
+version = "0.2.2"
 description = "Native Linux alternative for Project Cymple"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "opencv-python-headless>=4.8", "onnxruntime>=1.17", "zeroconf>=0.130", "cryptography>=42"]

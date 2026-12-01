@@ -195,18 +195,25 @@ def test_tracking_toggles_and_fake_pupil_osc():
     assert sent0[P + "v2/PupilDilation"] == (pytest.approx(0.5),)
     assert b["v2/PupilDiameterLeft"].value(V.unified_from_fields(f_all)) == pytest.approx(0.06)
 
-    # Disable eye tracking while mouth stays active -> eye params stay frozen, JawOpen updates
+    # Disable eye tracking while mouth stays active -> non-gaze eye params stay frozen, gaze twitches, JawOpen updates
     out.set_tracking(eyes=False)
     sent1 = dict(out.update({"JawOpen": 0.75}, now=0.1))
-    assert P + "v2/EyeLeftX" not in sent1
+    assert P + "v2/EyeOpenLeft" not in sent1
+    assert sent1[P + "v2/EyeLeftX"] == (pytest.approx(0.398),)
     assert sent1[P + "v2/JawOpen"] == (pytest.approx(0.75),)
     assert out._fields["EyeYaw_L"] == pytest.approx(0.4)
 
-    # Disable mouth tracking too -> mouth params stay frozen
+    # Disable mouth tracking too -> non-tongue mouth params stay frozen, gaze & tongue twitch each interval
     out.set_tracking(mouth=False)
     sent2 = dict(out.update({}, now=0.2))
     assert P + "v2/JawOpen" not in sent2
+    assert sent2[P + "v2/EyeLeftX"] == (pytest.approx(0.402),)
+    assert sent2[P + "v2/TongueLeft"] == (pytest.approx(0.004),)
     assert out._fields["JawOpen"] == pytest.approx(0.75)
+
+    sent3 = dict(out.update({}, now=0.4))
+    assert sent3[P + "v2/EyeLeftX"] == (pytest.approx(0.398),)
+    assert sent3[P + "v2/TongueLeft"] == (pytest.approx(0.0),)
 
 
 def test_native_face_tracking_blob_and_switching():
@@ -266,12 +273,18 @@ def test_native_face_tracking_with_tracking_toggles():
     out.set_tracking(eyes=False)
     msgs1 = out.update({"JawOpen": 0.6}, now=0.1)
     b1 = msgs1[0][1][0]
-    assert b1[5] == round(0.5 * 255) and b1[9] == round(0.8 * 255) and b1[11] == round(0.4 * 255)
+    assert b1[5] == round(0.498 * 255) and b1[9] == round(0.8 * 255) and b1[11] == round(0.4 * 255)
     assert b1[36] == round(0.6 * 255)
 
     out.set_tracking(mouth=False)
     msgs2 = out.update({}, now=0.2)
-    assert msgs2 == []  # unchanged from msgs1, so not re-sent before refresh_s
+    b2 = msgs2[0][1][0]
+    assert b2[5] == round(0.502 * 255) and b2[36] == round(0.6 * 255)
+    assert b2[90] == 1  # TongueLeft keepalive twitch (0.004 * 255 -> 1)
+    assert out.update({}, now=0.3) == []  # unchanged within the same twitch interval
+    msgs4 = out.update({}, now=0.4)
+    b4 = msgs4[0][1][0]
+    assert b4[5] == round(0.498 * 255) and b4[90] == 0
 
 
 def test_runtime_shell_and_window_native_face_tracking(tmp_path, monkeypatch):

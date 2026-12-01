@@ -87,6 +87,7 @@ class Calibration:
     eye_gaze_sync_rate: float = 0.0
     overlay_geometry: tuple = (0.0, 1.0)                # calibration overlay (y offset m, ring scale)
     switches: dict = field(default_factory=dict)        # sw slot -> bool
+    full_lid_sync: bool = False
     amps: dict = field(default_factory=dict)            # Amp_* -> float (avatarParaments JSON)
 
 
@@ -163,6 +164,7 @@ def load(path):
         center = [_f(osc, "%s_Eye%s" % (side, k), None) for k in LID_KEYS]
         e.center_refs = tuple(center) if None not in center else (refs[1][1] if refs else None)
     cal.switches = {slot: _b(osc, name, False) for slot, name in SWITCHES.items()}
+    cal.full_lid_sync = _b(osc, "fullLidSync", False)
     cal.amps = load_avatar_amps(os.path.join(os.path.dirname(path), "avatarParaments"),
                                 ini.get("VRCDIRECT", {}).get("SelectedAvatarId"))
     cal.precise_gaze = _b(osc, "eye_gaze_use_precise_calibration", True)

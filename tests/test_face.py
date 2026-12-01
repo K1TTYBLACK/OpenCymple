@@ -49,6 +49,18 @@ def test_couple_lids():
     assert F.couple_lids(0.4, 0.5, 1.0) == pytest.approx((0.4 + 0.1 * 0.47, 0.5))
 
 
+def test_full_lid_sync_follows_strongest_lid():
+    cal = Calibration(switches={9: True}, full_lid_sync=True)
+    core = F.EyeCore(cal)
+    core.lid = [0.9, 0.1]
+    f = core._fill({"EyePitch_L": 0.0, "EyePitch_R": 0.0, "EyeYaw_L": 0.0, "EyeYaw_R": 0.0}, (True, True))
+    assert f[6] == pytest.approx(0.9) and f[7] == pytest.approx(0.9)
+
+    cal.switches[9] = False
+    f_off = core._fill({"EyePitch_L": 0.0, "EyePitch_R": 0.0, "EyeYaw_L": 0.0, "EyeYaw_R": 0.0}, (True, True))
+    assert f_off[6] > f_off[7]
+
+
 def test_lid_points_and_weights():
     lm = [(0.2, 0.5), (0.8, 0.5), (0.3, 0.40), (0.7, 0.41), (0.3, 0.60), (0.7, 0.61), (0.65, 0.5), (0.5, 0.55)]
     assert F.lid_points(lm, 0) == (0.41, 0.40, 0.61, 0.60)

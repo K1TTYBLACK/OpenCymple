@@ -22,6 +22,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen   # noqa: E402
 
 from .. import overlay as G                      # noqa: E402
 from ..calib import MESH_TARGETS                 # noqa: E402
+from .sound import SoundEffects                  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -448,9 +449,10 @@ class HeadsetLauncher:
 class HeadsetCalibration:
     """Runs the overlay in its own thread. `status` describes the current step for the window."""
 
-    def __init__(self, runtime, mode="precise"):
+    def __init__(self, runtime, mode="precise", sound=None):
         self.rt = runtime
         self.mode = mode
+        self.sound = sound if sound is not None else SoundEffects()
         y, s = runtime.calib.overlay_geometry
         self._initial_y = y
         self.geometry = G.OverlayGeometry(y, s)
@@ -509,6 +511,7 @@ class HeadsetCalibration:
                 self.rt.cancel_mesh()
             if x is not None:
                 x.close()
+            self.sound.close()
 
     def _loop(self, x):
         main, glow, text = x.swapchain(MAIN_PX, MAIN_PX), x.swapchain(GLOW_PX, GLOW_PX), x.swapchain(TEXT_W, TEXT_H)
@@ -616,6 +619,7 @@ class HeadsetCalibration:
     def _start_recenter(self, hand):
         self._recenter_hand = hand
         self._recenter_result = None
+        self.sound.play("trigger")
         self._set_state(PREPARING, "Centering eyes...", TEXT_DIM)
 
         def work():
@@ -631,6 +635,7 @@ class HeadsetCalibration:
         y, s = self.geometry.y, self.geometry.scale
         self.rt.set_overlay_geometry(y, s)
         x.pulse(1, 0.5, 0.04)
+        self.sound.play("trigger")
         self._set_state(PREPARING, "Finding the eyes...", TEXT_DIM)
 
         def prep():
@@ -650,6 +655,7 @@ class HeadsetCalibration:
                 if ok_eyes:
                     if x is not None:
                         x.pulse(self._recenter_hand, 0.5, 0.04)
+                    self.sound.play("done")
                     if abs(self.geometry.y - self._initial_y) >= G.CHANGE_EPS:
                         self.rt.set_overlay_geometry(self.geometry.y, self.geometry.scale)
                     self._set_state(DONE, "saved for " + " and ".join(ok_eyes), TEXT_GOOD)
@@ -657,10 +663,12 @@ class HeadsetCalibration:
                 else:
                     if x is not None:
                         x.pulse(self._recenter_hand, 0.9, 0.15)
+                    self.sound.play("error")
                     why = "; ".join("%s: %s" % (("left", "right")[e], rep.get(e, "no eye")) for e in (0, 1))
                     self._set_state(CAPTURE, "Could not recenter (%s)" % why, TEXT_BAD)
                 return
             if self.rt.calibrator.mesh is None:
+                self.sound.play("error")
                 self._set_state(ADJUST, "Could not start the capture", TEXT_BAD)
             else:
                 self._set_state(CAPTURE, "Look at the yellow dot, then pull the trigger", TEXT_DIM)
@@ -673,16 +681,21 @@ class HeadsetCalibration:
         if "skipped" in rep:
             self.message, self.message_color = "Point %d not captured: keep the eyes open and try again" % n, TEXT_BAD
             x.pulse(hand, 0.9, 0.15)
+            self.sound.play("error")
         else:
             missing = [name for e, name in enumerate(("left", "right")) if e not in rep["eyes"]]
             self.message = "Point %d captured%s" % (n, " (no %s eye)" % missing[0] if missing else "")
             self.message_color = TEXT_DIM if missing else TEXT_GOOD
             x.pulse(hand, 0.5, 0.04)
+            if not rep.get("done"):
+                self.sound.play("capture")
         if rep.get("done"):
             self.saved = rep["saved"]
+            ok = any(self.saved.values())
+            self.sound.play("done" if ok else "error")
             msg = "saved for " + (" and ".join(n for e, n in enumerate(("left", "right")) if self.saved.get(e))
                                   or "no eye (points missing)")
-            self._set_state(DONE, msg, TEXT_GOOD if any(self.saved.values()) else TEXT_BAD)
+            self._set_state(DONE, msg, TEXT_GOOD if ok else TEXT_BAD)
             self.done_at = now + DONE_CLOSE_S
         self.main_dirty = self.text_dirty = True
 

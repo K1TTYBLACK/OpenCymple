@@ -5,6 +5,7 @@
     opencymple calibrate precise    13-point calibration in the headset
     opencymple calibrate coarse     5 s look-around range calibration
     opencymple recenter             recenter both eyes (look straight ahead)
+    opencymple tracking <eye|mouth|both> <enable|disable|toggle>
     opencymple status | quit
     opencymple help [COMMAND]       list the commands and what they do
     opencymple install | uninstall  desktop entry and icon (menu, WiVRn's application list)
@@ -19,7 +20,7 @@ import sys
 
 from . import instance, logs
 
-COMMANDS = ("calibrate", "recenter", "status", "quit")
+COMMANDS = ("calibrate", "recenter", "tracking", "status", "quit")
 
 
 def _parser():
@@ -35,6 +36,9 @@ def _parser():
     c.add_argument("mode", choices=("precise"),
                    help="13 points overlay")
     sub.add_parser("recenter", help="recenter both eyes: look straight ahead with relaxed eyes")
+    t = sub.add_parser("tracking", help="enable, disable, or toggle eye and mouth tracking")
+    t.add_argument("target", choices=("eye", "mouth", "both"), help="which tracker to control")
+    t.add_argument("action", choices=("enable", "disable", "toggle"), help="what to do")
     sub.add_parser("status", help="is OpenCymple running?")
     sub.add_parser("quit")
     sub.add_parser("install", help="add the desktop entry")
@@ -72,6 +76,8 @@ def _setup_logging(verbose):
 def _request(args):
     if args.command == "calibrate":
         return {"cmd": "calibrate", "mode": args.mode}
+    if args.command == "tracking":
+        return {"cmd": "tracking", "target": args.target, "action": args.action}
     return {"cmd": args.command}
 
 

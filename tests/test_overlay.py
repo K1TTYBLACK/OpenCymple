@@ -130,6 +130,18 @@ class FakeXr:
         return (sc, x, y, z, w, h)
 
 
+class FakeSound:
+    def __init__(self):
+        self.played = []
+        self.closed = False
+
+    def play(self, name):
+        self.played.append(name)
+
+    def close(self):
+        self.closed = True
+
+
 def press(h, x, inp_hand=1, stick=(0.0, 0.0), dt=0.011, now=0.0):
     trig = [0.0, 0.0]
     trig[inp_hand] = 1.0
@@ -139,15 +151,17 @@ def press(h, x, inp_hand=1, stick=(0.0, 0.0), dt=0.011, now=0.0):
 
 def test_flow_adjust_capture_done(qt):
     from opencymple.ui import xr_overlay as X
-    rt, x = FakeRuntime(), FakeXr()
-    h = X.HeadsetCalibration(rt)
+    rt, x, sfx = FakeRuntime(), FakeXr(), FakeSound()
+    h = X.HeadsetCalibration(rt, sound=sfx)
     assert (h.geometry.y, h.geometry.scale) == pytest.approx((Y, SCALE))
     h.handle_input(x, (1.0, -1.0, (0.0, 0.0), (False, False)), 0.05, 0.0)    # left up: bigger, right down
     assert h.geometry.scale > SCALE and h.geometry.y < Y
     press(h, x, inp_hand=0)                                     # left trigger does not accept step 1
     assert h.state == X.ADJUST
+    assert sfx.played == []
     press(h, x, inp_hand=1)
     assert h.state == X.PREPARING and rt.geometry == (h.geometry.y, h.geometry.scale)
+    assert sfx.played == ["trigger"]
     assert rt.started.wait(2)
     h._prep.join(2)
     h._prepared()
@@ -167,6 +181,7 @@ def test_flow_adjust_capture_done(qt):
     assert h.state == X.DONE and h.saved == {0: True, 1: True} and h.done_at == 10.0 + X.DONE_CLOSE_S
     assert "left and right" in h.status
     assert not rt.cancelled
+    assert sfx.played == ["trigger"] + ["capture"] * 3 + ["error"] + ["capture"] * 9 + ["done"]
 
 
 def test_back_returns_to_step_one(qt):
@@ -217,8 +232,8 @@ def test_recenter_overlay_flow(qt):
 
     # Success path: adjusts height, trigger starts recenter, saves geometry and reaches DONE
     rt = RecenterRuntime({0: {"gaze": "ok"}, 1: {"gaze": "ok"}})
-    x = FakeXr()
-    h = X.HeadsetCalibration(rt, mode="recenter")
+    x, sfx = FakeXr(), FakeSound()
+    h = X.HeadsetCalibration(rt, mode="recenter", sound=sfx)
     assert h.state == X.CAPTURE and h.current_point() == 0
     assert "Recenter eyes" == h.text_lines()[0][0]
     quads = h.layout(x, "main", "glow", "text", 0.0)
@@ -227,19 +242,23 @@ def test_recenter_overlay_flow(qt):
     assert h.geometry.y > Y
     press(h, x, inp_hand=0)
     assert h.state == X.PREPARING
+    assert sfx.played == ["trigger"]
     h._prep.join(2)
     h._prepared(x, now=5.0)
     assert rt.recentered == 1 and rt.geometry == (h.geometry.y, h.geometry.scale)
     assert h.state == X.DONE and h.done_at == 5.0 + X.DONE_CLOSE_S
     assert x.pulses == [0]
+    assert sfx.played == ["trigger", "done"]
 
     # Failure path: keeps overlay open in CAPTURE for retry, B closes
     rt_bad = RecenterRuntime({0: "eye is closed or half closed", 1: "no fresh eye input"})
-    x_bad = FakeXr()
-    h_bad = X.HeadsetCalibration(rt_bad, mode="recenter")
+    x_bad, sfx_bad = FakeXr(), FakeSound()
+    h_bad = X.HeadsetCalibration(rt_bad, mode="recenter", sound=sfx_bad)
     press(h_bad, x_bad, inp_hand=1)
+    assert sfx_bad.played == ["trigger"]
     h_bad._prep.join(2)
     h_bad._prepared(x_bad, now=1.0)
     assert h_bad.state == X.CAPTURE and "Could not recenter" in h_bad.message
+    assert sfx_bad.played == ["trigger", "error"]
     h_bad.handle_input(x_bad, (0.0, 0.0, (0.0, 0.0), (False, True)), 0.01, 1.1)
     assert h_bad._stop.is_set()

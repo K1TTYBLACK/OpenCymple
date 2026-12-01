@@ -176,11 +176,48 @@ class Shell(QObject):
                     log.exception("recenter failed")
                     reply({"ok": False, "message": "recenter failed: %s" % e})
             threading.Thread(target=work, name="recenter", daemon=True).start()
+        elif cmd == "tracking":
+            reply(self._handle_tracking(req))
         elif cmd == "quit":
             reply({"ok": True, "message": "%s stopped" % APP_NAME})
             QTimer.singleShot(100, self.quit)
         else:
             reply({"ok": False, "message": "unknown command %r" % cmd})
+
+    def _handle_tracking(self, req):
+        target = req.get("target")
+        action = req.get("action")
+        if target not in ("eye", "mouth", "both"):
+            return {"ok": False, "message": "unknown tracking target %r" % target}
+        if action not in ("enable", "disable", "toggle"):
+            return {"ok": False, "message": "unknown tracking action %r" % action}
+
+        def next_state(current):
+            return not current if action == "toggle" else (action == "enable")
+
+        new_eyes = next_state(self.rt.pipeline.eye_enabled) if target in ("eye", "both") else None
+        new_mouth = next_state(self.rt.pipeline.mouth_enabled) if target in ("mouth", "both") else None
+        if new_eyes is False and self.headset.running:
+            self.headset.stop()
+        self.rt.set_tracking_enabled(eyes=new_eyes, mouth=new_mouth)
+        tr = self.opts.setdefault("tracking", {})
+        if new_eyes is not None:
+            tr["eyes"] = new_eyes
+        if new_mouth is not None:
+            tr["mouth"] = new_mouth
+        S.save_options(self.opts)
+        if self.window is not None:
+            self.window.sync_tracking_toggles()
+        eyes_on = self.rt.pipeline.eye_enabled
+        mouth_on = self.rt.pipeline.mouth_enabled
+        if target == "eye":
+            msg = "eye tracking %s" % ("enabled" if eyes_on else "disabled")
+        elif target == "mouth":
+            msg = "mouth tracking %s" % ("enabled" if mouth_on else "disabled")
+        else:
+            msg = "tracking: eye %s, mouth %s" % (
+                "enabled" if eyes_on else "disabled", "enabled" if mouth_on else "disabled")
+        return {"ok": True, "eye_enabled": eyes_on, "mouth_enabled": mouth_on, "message": msg}
 
     def _write_reply(self, sock, reply):
         try:

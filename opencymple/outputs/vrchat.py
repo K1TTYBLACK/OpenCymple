@@ -10,10 +10,13 @@ import threading
 
 from ..params import FIELDS
 from . import osc
-from .vrcft_params import resolve, unified_from_fields
+from .vrcft_params import MOUTH_FIELDS, resolve, unified_from_fields
 
 log = logging.getLogger(__name__)
 DEADBAND = 1e-4
+TWITCH_INTERVAL_S = 0.2
+TWITCH_STEP = 0.004
+_EYE_FIELDS = frozenset(FIELDS[:20])
 
 
 def _moved(old, new):
@@ -22,6 +25,12 @@ def _moved(old, new):
     if isinstance(new, (bool, bytes, bytearray)):
         return old != new
     return abs(old - new) >= DEADBAND * 0.999
+
+
+def _twitch(base, lo, hi, step, phase):
+    """Oscillate by `step` within [lo, hi] so VRChat keeps receiving live packets while frozen."""
+    a = max(lo, min(hi - step, base - 0.5 * step))
+    return a + step if phase else a
 
 
 class VRChatOutput:
@@ -89,11 +98,40 @@ class VRChatOutput:
                 out.append((b.address, v if isinstance(v, tuple) else (v,)))
             return out
 
+    def _tongue_twitch_key(self):
+        if self.native_face_tracking or not self.bindings:
+            return "TongueLeft"
+        addrs = [b.address for b in self.bindings]
+        if any("TongueLeft" in a or "TongueX" in a for a in addrs):
+            return "TongueLeft"
+        for cand, words in (("TongueUp", ("TongueUp", "TongueY")),
+                            ("TongueRight", ("TongueRight",)),
+                            ("TongueDown", ("TongueDown",)),
+                            ("TongueRoll", ("TongueRoll",)),
+                            ("TongueOut", ("TongueOut", "TongueSteps", "TongueLongStep"))):
+            if any(w in a for a in addrs for w in words):
+                return cand
+        return "TongueLeft"
+
     def update(self, fields, now):
         with self._lock:
-            self._fields.update(fields)
-            eye_active = "EyeYaw_L" in self._fields
-            msgs = self.messages(self._fields, now, eye_active=eye_active, face_active=None)
+            self._rebind()
+            for k, v in fields.items():
+                if k in _EYE_FIELDS and not self.eye_enabled:
+                    continue
+                if k in MOUTH_FIELDS and not self.mouth_enabled:
+                    continue
+                self._fields[k] = v
+            work = dict(self._fields)
+            phase = int(now / TWITCH_INTERVAL_S) & 1
+            if not self.eye_enabled:
+                for k in ("EyeYaw_L", "EyeYaw_R"):
+                    work[k] = _twitch(work.get(k, 0.0), -1.0, 1.0, TWITCH_STEP, phase)
+            if not self.mouth_enabled:
+                k = self._tongue_twitch_key()
+                work[k] = _twitch(work.get(k, 0.0), 0.0, 1.0, TWITCH_STEP, phase)
+            eye_active = "EyeYaw_L" in work
+            msgs = self.messages(work, now, eye_active=eye_active, face_active=None)
             self.sent += len(msgs)
         if msgs and self.sender is not None:
             self.sender.send([osc.message(a, *args) for a, args in msgs])

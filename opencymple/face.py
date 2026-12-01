@@ -454,7 +454,10 @@ class EyeCore:
         f[6], f[7] = clamp01(f[6]), clamp01(f[7])                     # sub_18017c680
         w = 1.0 - asymmetry(f[6], f[7])
         if both:
-            f[6], f[7] = couple_lids(f[6], f[7], k)
+            if sw.get(9) and self.cal.full_lid_sync:
+                f[6] = f[7] = max(f[6], f[7])
+            else:
+                f[6], f[7] = couple_lids(f[6], f[7], k)
         f[10], f[11] = wide_vs_lid(f[10], f[6]), wide_vs_lid(f[11], f[7])
         if both:
             f[10], f[11] = symmetrize(f[10], f[11], w)

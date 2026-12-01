@@ -3,8 +3,10 @@ sends it one JSON line and prints the JSON reply. Only one process can receive t
 (UDP 23303), so commands always go to the running app; when none runs, a headless one is started
 in the background first.
 
-Requests: {"cmd": "ping" | "show" | "status" | "recenter" | "quit"} or
-{"cmd": "calibrate", "mode": "precise" | "coarse"}. Replies: {"ok": bool, "message": str, ...}."""
+Requests: {"cmd": "ping" | "show" | "status" | "recenter" | "quit"},
+{"cmd": "calibrate", "mode": "precise" | "coarse"}, or
+{"cmd": "tracking", "target": "eye" | "mouth" | "both", "action": "enable" | "disable" | "toggle"}.
+Replies: {"ok": bool, "message": str, ...}."""
 import json
 import os
 import socket

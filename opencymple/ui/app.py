@@ -572,6 +572,19 @@ class MainWindow(QMainWindow):
         box.addWidget(card)
         card, inner = _card("Eyelid switches")
         self._add_eye_switch(inner, *EYELID_SWITCH)
+        inner.addWidget(_note("Pulls both eyelids closer together on small differences, while keeping clear winks separate."))
+        self.full_lid_sync_row = QWidget()
+        full_box = QVBoxLayout(self.full_lid_sync_row)
+        full_box.setContentsMargins(0, 0, 0, 0)
+        full_box.setSpacing(8)
+        self.full_lid_sync_toggle = ToggleRow("Full eyelid sync")
+        self.full_lid_sync_toggle.setChecked(bool(self.rt.calib.full_lid_sync))
+        self.full_lid_sync_toggle.toggled.connect(self._full_lid_sync_toggled)
+        full_box.addWidget(self.full_lid_sync_toggle)
+        full_box.addWidget(_note("Locks both eyelids to the most closed eye so they always blink and wink together."))
+        self.full_lid_sync_row.setVisible(self.eye_switches[EYELID_SWITCH[0]].isChecked())
+        self.eye_switches[EYELID_SWITCH[0]].toggled.connect(self.full_lid_sync_row.setVisible)
+        inner.addWidget(self.full_lid_sync_row)
         box.addWidget(card)
         box.addStretch(1)
         return w
@@ -854,6 +867,20 @@ class MainWindow(QMainWindow):
         self.opts.setdefault("tracking", {})["mouth"] = on
         S.save_options(self.opts)
 
+    def sync_tracking_toggles(self):
+        """Reflect external tracking changes (e.g. CLI commands) without re-firing toggle signals."""
+        mouth_on = (P.MOUTH_V1_STREAM in self.rt.pipeline.workers) and self.rt.pipeline.mouth_enabled
+        for toggle, on in ((self.eye_tracking_toggle, self.rt.pipeline.eye_enabled),
+                           (self.mouth_tracking_toggle, mouth_on)):
+            toggle.blockSignals(True)
+            toggle.setChecked(on)
+            toggle.blockSignals(False)
+        self._sync_calibration_buttons()
+
+    def _full_lid_sync_toggled(self, on):
+        self.rt.set_full_lid_sync(on)
+        self.save_timer.start()
+
     def _window_buttons_toggled(self, on):
         """Tiling window managers have no use for the title bar's buttons."""
         self.opts.setdefault("window", {})["buttons"] = on
@@ -1051,6 +1078,10 @@ class MainWindow(QMainWindow):
             cb.blockSignals(True)
             cb.setChecked(bool(cal.switches.get(slot)))
             cb.blockSignals(False)
+        self.full_lid_sync_toggle.blockSignals(True)
+        self.full_lid_sync_toggle.setChecked(bool(cal.full_lid_sync))
+        self.full_lid_sync_toggle.blockSignals(False)
+        self.full_lid_sync_row.setVisible(bool(cal.switches.get(EYELID_SWITCH[0])))
         for attr, s in self.mouth_sliders.items():
             s.set_value(getattr(cal.mouth, attr))
         self.auto_roi.blockSignals(True)

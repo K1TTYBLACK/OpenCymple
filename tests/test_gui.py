@@ -330,6 +330,18 @@ def test_new_controls_and_recenter_overlay(runtime, monkeypatch):
         win.native_ft_toggle.setChecked(False)
         assert not rt.native_face_tracking and S.load_options()["native_face_tracking"] is False
 
+        # Full eyelid sync toggle is hidden until Sync eyelids (switch 9) is enabled
+        assert win.full_lid_sync_row.isHidden()
+        win.eye_switches[9].setChecked(True)
+        assert not win.full_lid_sync_row.isHidden()
+        win.full_lid_sync_toggle.setChecked(True)
+        assert rt.calib.full_lid_sync is True
+        rt.flush()
+        assert C.read_ini(rt.ini)["OSC"]["fullLidSync"] == "true"
+        assert C.load(rt.ini).full_lid_sync is True
+        win.eye_switches[9].setChecked(False)
+        assert win.full_lid_sync_row.isHidden()
+
         # Recenter button spawns OpenXR recenter overlay mode
         started = []
         monkeypatch.setattr(win.headset, "start", lambda mode="precise": started.append(mode) or None)

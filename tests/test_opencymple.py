@@ -80,6 +80,65 @@ def test_commands_without_an_app(dirs, capsys):
     assert instance.send({"cmd": "ping"}) is None
 
 
+def test_tracking_cli_and_shell_commands(dirs, monkeypatch, capsys):
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    from opencymple import models as M
+    from opencymple import settings as S
+    from opencymple.runtime import Runtime
+    from opencymple.ui import shell as SH
+
+    monkeypatch.setattr(M, "load_models", lambda *a, **kw: {})
+    monkeypatch.setattr(M, "warmup", lambda *a, **kw: None)
+    monkeypatch.setattr(QApplication, "quit", staticmethod(lambda: None))
+    app = QApplication.instance() or QApplication([])
+    cfg = dirs / "cfg"
+    cfg.mkdir()
+    rt = Runtime(S.resolve_ini(), str(cfg))
+    rt.start()
+    args = argparse.Namespace(no_osc=True, osc_listen=0, headless=True)
+    shell = SH.Shell(rt, args, S.load_options())
+    def run_cli(*argv):
+        res = {}
+        t = threading.Thread(target=lambda: res.update(rc=O.main(list(argv))))
+        t.start()
+        _pump(app, 5.0, until=lambda: not t.is_alive())
+        t.join(1)
+        return res["rc"], capsys.readouterr().out
+
+    try:
+        rc, out = run_cli("tracking", "eye", "disable")
+        assert rc == 0 and "eye tracking disabled" in out
+        assert not rt.pipeline.eye_enabled and S.load_options()["tracking"]["eyes"] is False
+
+        rc, out = run_cli("tracking", "eye", "toggle")
+        assert rc == 0 and "eye tracking enabled" in out
+        assert rt.pipeline.eye_enabled and S.load_options()["tracking"]["eyes"] is True
+
+        rc, out = run_cli("tracking", "mouth", "disable")
+        assert rc == 0 and "mouth tracking disabled" in out
+        assert not rt.pipeline.mouth_enabled and S.load_options()["tracking"]["mouth"] is False
+
+        rc, out = run_cli("tracking", "mouth", "enable")
+        assert rc == 0 and "mouth tracking enabled" in out
+        assert rt.pipeline.mouth_enabled and S.load_options()["tracking"]["mouth"] is True
+
+        rc, out = run_cli("tracking", "both", "toggle")
+        assert rc == 0 and "eye disabled" in out and "mouth disabled" in out
+        assert not rt.pipeline.eye_enabled and not rt.pipeline.mouth_enabled
+
+        # Open window syncs its toggles when CLI commands run
+        assert _ask(app, {"cmd": "show"})["ok"] and shell.window is not None
+        assert not shell.window.eye_tracking_toggle.isChecked()
+        assert not shell.window.mouth_tracking_toggle.isChecked()
+        rc, out = run_cli("tracking", "eye", "enable")
+        assert rc == 0 and shell.window.eye_tracking_toggle.isChecked()
+        assert rt.pipeline.eye_enabled
+    finally:
+        if not shell.quitting:
+            shell.quit()
+
+
 # ---- the shell in this process -----------------------------------------------------------
 def _pump(app, seconds, until=None):
     end = time.monotonic() + seconds

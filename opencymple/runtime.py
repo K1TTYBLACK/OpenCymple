@@ -173,6 +173,11 @@ class Runtime:
         self.calib.switches[slot] = bool(on)
         self.writer.set("OSC", C.SWITCHES[slot], bool(on))
 
+    def set_full_lid_sync(self, on):
+        on = bool(on)
+        self.calib.full_lid_sync = on
+        self.writer.set("OSC", "fullLidSync", on)
+
     def set_mouth_setting(self, attr, value):
         """One of calibration.MOUTH_SETTING_KEYS; the tracker reads them on every frame."""
         value = bool(value) if attr == "auto_roi" else float(value)

@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from ..calib import MESH_TARGETS
+from .sound import SoundEffects
 
 BACKGROUND, DOT, CURRENT, DONE = QColor("#0b0c10"), QColor("#5b6070"), QColor("#ffe000"), QColor("#3ccf8e")
 
@@ -14,9 +15,10 @@ BACKGROUND, DOT, CURRENT, DONE = QColor("#0b0c10"), QColor("#5b6070"), QColor("#
 class MeshTargetWindow(QWidget):
     finished = Signal()
 
-    def __init__(self, runtime, parent=None):
+    def __init__(self, runtime, parent=None, sound=None):
         super().__init__(parent, Qt.WindowType.Window)
         self.rt = runtime
+        self.sound = sound if sound is not None else SoundEffects()
         self.setWindowTitle("OpenCymple Linux: 13-point gaze calibration")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.scale = 0.40                        # outer ring radius as a fraction of the shorter side
@@ -42,13 +44,16 @@ class MeshTargetWindow(QWidget):
         if rep.get("done"):
             self.done = True
             saved = rep["saved"]
+            self.sound.play("done" if any(saved.values()) else "error")
             names = ("left", "right")
             self.message = "Saved: %s. Closing..." % ", ".join(
                 "%s %s" % (names[e], "yes" if ok else "no (points missing)") for e, ok in saved.items())
             QTimer.singleShot(2000, self.close)
         elif "skipped" in rep:
+            self.sound.play("error")
             self.message = "Point %d not captured: %s. Keep the eyes open and try again." % (rep["point"], rep["skipped"])
         else:
+            self.sound.play("capture")
             self.message = "Point %d captured. Look at the next dot, then press Space." % rep["point"]
         self.update()
 
@@ -75,6 +80,7 @@ class MeshTargetWindow(QWidget):
         self.timer.stop()
         if not self.done:
             self.rt.cancel_mesh()
+        self.sound.close()
         self.finished.emit()
         super().closeEvent(e)
 
