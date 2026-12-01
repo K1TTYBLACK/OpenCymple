@@ -60,9 +60,7 @@ The built AppImage is saved in `packaging/`.
 | `opencymple --headless` | Start in the background with only the system tray icon |
 | `opencymple calibrate precise` | Launch the 13-point gaze calibration overlay in your headset |
 | `opencymple recenter` | Recenter both eyes (look straight ahead with relaxed eyes) |
-| `opencymple tracking eye <enable\|disable\|toggle>` | Enable, disable, or toggle eye tracking |
-| `opencymple tracking mouth <enable\|disable\|toggle>` | Enable, disable, or toggle mouth tracking |
-| `opencymple tracking both <enable\|disable\|toggle>` | Enable, disable, or toggle both eye and mouth tracking |
+| `opencymple tracking <eye\|mouth\|both> <enable\|disable\|toggle>` | Enable, disable, or toggle eye and/or mouth tracking |
 | `opencymple status` | Check if OpenCymple is running |
 | `opencymple quit` | Stop the running OpenCymple instance |
 | `opencymple install` / `uninstall` | Add or remove the desktop entry, icon, and `~/.local/bin/opencymple` link |
