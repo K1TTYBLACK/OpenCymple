@@ -11,7 +11,8 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/pyproject.toml" | head -1)
 OUT="$ROOT/packaging/OpenCymple-$VERSION-x86_64.AppImage"
 TOOL="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
 
-[ -f "${CYMPLE_MODELS:-}/model0.bin" ] || { echo "set CYMPLE_MODELS to the folder with model0.bin ..." >&2; exit 1; }
+CYMPLE_MODELS="${CYMPLE_MODELS:-$ROOT/model}"
+[ -f "$CYMPLE_MODELS/model0.bin" ] || { echo "set CYMPLE_MODELS to the folder with model0.bin ..." >&2; exit 1; }
 
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr"

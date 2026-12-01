@@ -53,13 +53,17 @@ def resolve_ini(explicit=None):
     return dst
 
 
+_REPO_MODELS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "model")
+
+
 def find_model_dir(explicit=None):
     """Directory with model0.bin ... model6.bin: --models, $CYMPLE_MODELS, "models_dir" in
-    opencymple.json, <config dir>/model, else the models bundled in the AppImage."""
+    opencymple.json, <config dir>/model, the models bundled in the AppImage, else <repo>/model."""
     appdir = os.environ.get("APPDIR")
     for cand in (explicit, os.environ.get("CYMPLE_MODELS"), load_options().get("models_dir"),
                  os.path.join(config_dir(), "model"),
-                 appdir and os.path.join(appdir, "usr", "share", "opencymple", "model")):
+                 appdir and os.path.join(appdir, "usr", "share", "opencymple", "model"),
+                 _REPO_MODELS):
         if cand and os.path.isdir(cand) and os.path.isfile(os.path.join(cand, "model0.bin")):
             return cand
     return None

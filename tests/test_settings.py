@@ -41,6 +41,7 @@ def test_fresh_install_is_all_defaults(cfg):
 
 
 def test_models_dir_lookup(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(S, "_REPO_MODELS", None)
     assert S.find_model_dir() is None
     for name in ("a", "b", "c"):
         (tmp_path / name).mkdir()

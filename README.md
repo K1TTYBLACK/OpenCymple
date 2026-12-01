@@ -1,0 +1,58 @@
+# OpenCymple
+
+Native Linux runtime for **Project Cymple** eye and face trackers.
+
+OpenCymple receives your tracker's camera streams, runs Cymple's neural network models locally on Linux, and sends eye and mouth tracking directly to VRChat over OSC—no Windows app, Wine, or SteamVR needed.
+
+## Features
+
+- **Full eye & mouth tracking** — Gaze, blinking, squint, eye widen, brows, jaw, lips, cheeks, and tongue.
+- **Direct VRChat OSC output** — Sends VRCFaceTracking-compatible parameters, VRChat native eye tracking, and native face tracking, with automatic avatar detection via OSCQuery or your Proton config.
+- **In-headset calibration** — 13-point gaze calibration overlay rendered directly inside your headset via OpenXR (works with WiVRn), plus quick recentering.
+- **WiVRn integration** — Optionally register OpenCymple in your desktop menu and WiVRn's application list.
+
+## Quick Start
+
+### Option 1: Install the latest AppImage from Releases
+
+Download the latest AppImage from [Releases](https://github.com/K1TTYBLACK/OpenCymple/releases), then install it using one of the following methods:
+
+- **With an AppImage manager (recommended):** Install it using **Shelly** or **GearLever**.
+- **Manually:** Make it executable and run it from the terminal:
+  ```bash
+  chmod +x OpenCymple-*.AppImage
+  ./OpenCymple-*.AppImage
+  ```
+  *(Optional)* Run `./OpenCymple-*.AppImage install` to add the desktop entry, icon (for your app menu and WiVRn), and `~/.local/bin/opencymple` link.
+
+### Option 2: Build the AppImage yourself
+
+If you have `uv` and `appimagetool` installed, build the AppImage with [`packaging/build-appimage.sh`](packaging/build-appimage.sh):
+
+```bash
+./packaging/build-appimage.sh
+```
+
+The built AppImage is saved in `packaging/`.
+
+## CLI commands (useful for WayVR integration)
+
+| Command | Description |
+|---|---|
+| `opencymple` | Open the desktop window and tray icon (or bring the existing window to front) |
+| `opencymple --headless` | Start in the background with only the system tray icon |
+| `opencymple calibrate precise` | Launch the 13-point gaze calibration overlay in your headset |
+| `opencymple recenter` | Recenter both eyes (look straight ahead with relaxed eyes) |
+| `opencymple status` | Check if OpenCymple is running |
+| `opencymple quit` | Stop the running OpenCymple instance |
+| `opencymple install` / `uninstall` | Add or remove the desktop entry, icon, and `~/.local/bin/opencymple` link |
+
+## Configuration & Files
+
+- **Config directory:** `~/.config/opencymple/` (override with `OPENCYMPLE_CONFIG`)
+  - `opencymple.json` — App options (OSC target, AFK detection, window settings)
+  - `iniFile.ini` — Calibration and tuning parameters (Cymple-compatible format)
+  - `avatarParaments/` — Per-avatar amplitude overrides
+- **Logs:** `~/.local/state/opencymple/opencymple.log`
+
+Settings can be backed up or moved between machines from the **Settings** tab using **Export** / **Import**.
