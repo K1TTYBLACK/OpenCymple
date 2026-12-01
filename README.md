@@ -30,8 +30,6 @@ Discord server: https://discord.gg/t5fUd2eQCH
 
 ## Quick Start
 
-### Option 1: Install the latest AppImage from Releases
-
 Download the latest AppImage from [Releases](https://github.com/K1TTYBLACK/OpenCymple/releases), then install it using one of the following methods:
 
 - **With an AppImage manager (recommended):** Install it using **[Shelly](https://www.seafoam-labs.org/shelly-alpm/)** or **[GearLever](https://flathub.org/en/apps/it.mijorus.gearlever)**.
@@ -41,16 +39,6 @@ Download the latest AppImage from [Releases](https://github.com/K1TTYBLACK/OpenC
   ./OpenCymple-*.AppImage
   ```
   *(Optional)* Run `./OpenCymple-*.AppImage install` to add the desktop entry, icon (for your app menu and WiVRn), and `~/.local/bin/opencymple` link.
-
-### Option 2: Build the AppImage yourself
-
-If you have `uv` and `appimagetool` installed, build the AppImage with [`packaging/build-appimage.sh`](packaging/build-appimage.sh):
-
-```bash
-./packaging/build-appimage.sh
-```
-
-The built AppImage is saved in `packaging/`.
 
 ## CLI commands (useful for WayVR integration)
 
