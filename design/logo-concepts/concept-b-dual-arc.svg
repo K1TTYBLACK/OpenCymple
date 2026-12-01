@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">OpenCymple — Concept B: Dual Arc</title>
+  <g id="symbol">
+    <path fill="#0a1d33" d="M30.42 80.42 A138 138 0 0 1 225.58 80.42 L198.71 107.29 A100 100 0 0 0 57.29 107.29 Z"/>
+    <path fill="#0a1d33" d="M225.58 175.58 A138 138 0 0 1 30.42 175.58 L57.29 148.71 A100 100 0 0 0 198.71 148.71 Z"/>
+    <circle fill="#22c4b0" cx="128" cy="128" r="34"/>
+    <circle fill="#0a1d33" cx="128" cy="128" r="16"/>
+  </g>
+</svg>

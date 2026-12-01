@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from .. import instance
 from .. import settings as S
-from ..desktop import icon_path, installed
+from ..desktop import desktop_file_name, icon_path
 from ..runtime import Runtime
 from .xr_overlay import HeadsetLauncher
 
@@ -199,8 +199,7 @@ def run_app(args, ini, model_dir, source_kwargs):
     os.environ["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
-    if installed():                              # Wayland app id = desktop entry: icon and name in docks
-        QGuiApplication.setDesktopFileName(instance.APP_ID)
+    QGuiApplication.setDesktopFileName(desktop_file_name())   # Wayland app id = desktop entry: icon and name in docks
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
     _apply_theme(app)

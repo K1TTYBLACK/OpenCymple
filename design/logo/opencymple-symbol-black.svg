@@ -1,0 +1,7 @@
+<svg fill="#000000" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title"><title>OpenCymple logo</title>
+  <title id="title">OpenCymple logo</title>
+  <g id="symbol">
+    <path fill="#000000" fill-rule="evenodd" d="M44 74 H90 A28 28 0 0 1 118 102 V154 A28 28 0 0 1 90 182 H44 A28 28 0 0 1 16 154 V102 A28 28 0 0 1 44 74 Z M67 105 A23 23 0 1 0 67 151 A23 23 0 1 0 67 105 Z"/>
+    <path fill="#000000" d="M240 112 V102 A28 28 0 0 0 212 74 H166 A28 28 0 0 0 138 102 V154 A28 28 0 0 0 166 182 H212 A28 28 0 0 0 240 154 V144 H205.52 A23 23 0 1 1 205.52 112 Z"/>
+  </g>
+</svg>

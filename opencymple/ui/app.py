@@ -1290,8 +1290,9 @@ def run_gui(args, ini, model_dir, source_kwargs):
     os.environ["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("opencymple-linux")
-    from PySide6.QtGui import QIcon
-    from ..desktop import icon_path
+    from PySide6.QtGui import QGuiApplication, QIcon
+    from ..desktop import desktop_file_name, icon_path
+    QGuiApplication.setDesktopFileName(desktop_file_name())
     app.setWindowIcon(QIcon(icon_path()))
     _apply_theme(app)
     rt = Runtime(ini, model_dir, args.provider, args.threads, mouth=not args.no_mouth)

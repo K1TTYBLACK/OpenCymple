@@ -58,6 +58,16 @@ def test_install_and_uninstall(dirs, monkeypatch, capsys):
     assert os.path.isfile(link)
 
 
+def test_desktop_file_name(dirs):
+    assert desktop.desktop_file_name() == "opencymple"
+    apps = dirs / "XDG_DATA_HOME" / "applications"
+    apps.mkdir(parents=True, exist_ok=True)
+    (apps / "opencymple-0.2.0-x86_64.desktop").write_text("[Desktop Entry]\nName=OpenCymple\n")
+    assert desktop.desktop_file_name() == "opencymple-0.2.0-x86_64"
+    (apps / "opencymple.desktop").write_text("[Desktop Entry]\nName=OpenCymple\n")
+    assert desktop.desktop_file_name() == "opencymple"
+
+
 def test_exec_quoting():
     assert desktop._quote("/usr/bin/opencymple") == "/usr/bin/opencymple"
     assert desktop._quote("/opt/my apps/opencymple") == '"/opt/my apps/opencymple"'

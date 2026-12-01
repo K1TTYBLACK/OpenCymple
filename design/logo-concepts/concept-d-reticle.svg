@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">OpenCymple — Concept D: Calibration Reticle</title>
+  <g id="symbol">
+    <circle fill="#f2f6fb" cx="128" cy="128" r="74"/>
+    <path fill="#0a1d33" fill-rule="evenodd" d="M80 24 H176 A56 56 0 0 1 232 80 V176 A56 56 0 0 1 176 232 H80 A56 56 0 0 1 24 176 V80 A56 56 0 0 1 80 24 Z M116 57.01 V76 H140 V57.01 A72 72 0 0 1 198.99 116 H180 V140 H198.99 A72 72 0 0 1 140 198.99 V180 H116 V198.99 A72 72 0 0 1 57.01 140 H76 V116 H57.01 A72 72 0 0 1 116 57.01 Z"/>
+    <circle fill="#4cc2ff" cx="128" cy="128" r="28"/>
+  </g>
+</svg>

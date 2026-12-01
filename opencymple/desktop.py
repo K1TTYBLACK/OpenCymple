@@ -36,6 +36,18 @@ def installed():
     return os.path.isfile(entry_path())
 
 
+def desktop_file_name():
+    """Desktop entry stem for Wayland's app_id (handles both `opencymple install` and AppImage managers)."""
+    if os.path.isfile(entry_path()):
+        return APP_ID
+    apps_dir = os.path.join(data_home(), "applications")
+    if os.path.isdir(apps_dir):
+        matches = sorted(f for f in os.listdir(apps_dir) if f.startswith("%s-" % APP_ID) and f.endswith(".desktop"))
+        if matches:
+            return matches[0][:-len(".desktop")]
+    return APP_ID
+
+
 def executable():
     """The command that starts OpenCymple: the console script next to this Python, else -m."""
     appimage = os.environ.get("APPIMAGE")                # running from an AppImage: that file is the command

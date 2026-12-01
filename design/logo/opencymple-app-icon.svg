@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">OpenCymple desktop icon</title>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="#153453"/>
+  <g id="symbol">
+    <path fill="#f2f6fb" fill-rule="evenodd" d="M55 81 H95 A25 25 0 0 1 120 106 V150 A25 25 0 0 1 95 175 H55 A25 25 0 0 1 30 150 V106 A25 25 0 0 1 55 81 Z M75 107 A21 21 0 1 0 75 149 A21 21 0 1 0 75 107 Z"/>
+    <path fill="#4cc2ff" d="M226 114 V106 A25 25 0 0 0 201 81 H161 A25 25 0 0 0 136 106 V150 A25 25 0 0 0 161 175 H201 A25 25 0 0 0 226 150 V142 H196.65 A21 21 0 1 1 196.65 114 Z"/>
+  </g>
+</svg>
