@@ -10,6 +10,8 @@
 
 OpenCymple receives your tracker's camera streams, runs Cymple's neural network models locally on Linux, and sends eye and mouth tracking directly to VRChat over OSC—no Windows app, Wine, or SteamVR needed.
 
+Discord server: https://discord.gg/t5fUd2eQCH
+
 ## Features
 
 - **Full eye & mouth tracking** — Gaze, blinking, squint, eye widen, brows, jaw, lips, cheeks, and tongue.
