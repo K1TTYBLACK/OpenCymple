@@ -98,6 +98,20 @@ def test_options_merge(cfg):
     assert again["osc"] == {"enabled": False, "target": "127.0.0.1:9000", "avatar": "auto", "config_dir": ""}
     assert (cfg / "opencymple.json").exists()
     assert again["afk"] == {"enabled": False}
+    assert again["tracking"] == {"eyes": True, "mouth": True}
+    assert again["fake_pupil"] == {"enabled": False}
+    assert again["native_face_tracking"] is False
+
+
+def test_squint_comp_mode_ini_load(cfg):
+    ini = S.resolve_ini()
+    w = S.IniWriter(ini)
+    w.set("OSC", "eyeSquintCompensationMode", "eyelids")
+    w.flush()
+    assert C.load(ini).eye_squint_comp_mode == "eyelids"
+    w.set("OSC", "eyeSquintCompensationMode", "invalid")
+    w.flush()
+    assert C.load(ini).eye_squint_comp_mode == "offset"
 
 
 def test_update_ini_keeps_crlf(tmp_path):

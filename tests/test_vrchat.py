@@ -181,3 +181,167 @@ def test_catalog_has_every_vrcft_v2_shape():
     names = {q.name for q in V.CATALOG}
     assert all("v2/" + n in names for n in V.UNIFIED_EXPRESSIONS)
     assert {"v2/MouthSmileLeft", "v2/MouthSadRight", "TongueSteps", "PuffOverturn", "ExpressionTrackingActive"} <= names
+
+
+def test_tracking_toggles_and_fake_pupil_osc():
+    b = {x.address[len(P):]: x for x in V.resolve(None)}
+    f_all = dict.fromkeys(FIELDS, 0.0)
+    f_all.update(EyeYaw_L=0.4, EyeLidCloseLeft=0.8, Eye_Pupil_Left=0.6, Eye_Pupil_Right=0.4, JawOpen=0.7)
+
+    out = VRChatOutput(None, avatars=None, refresh_s=5.0)
+    sent0 = dict(out.update(f_all, now=0.0))
+    assert sent0[P + "v2/EyeLeftX"] == (pytest.approx(0.4),)
+    assert sent0[P + "v2/JawOpen"] == (pytest.approx(0.7),)
+    assert sent0[P + "v2/PupilDilation"] == (pytest.approx(0.5),)
+    assert b["v2/PupilDiameterLeft"].value(V.unified_from_fields(f_all)) == pytest.approx(0.06)
+
+    # Disable eye tracking while mouth stays active -> eye params stay frozen, JawOpen updates
+    out.set_tracking(eyes=False)
+    sent1 = dict(out.update({"JawOpen": 0.75}, now=0.1))
+    assert P + "v2/EyeLeftX" not in sent1
+    assert sent1[P + "v2/JawOpen"] == (pytest.approx(0.75),)
+    assert out._fields["EyeYaw_L"] == pytest.approx(0.4)
+
+    # Disable mouth tracking too -> mouth params stay frozen
+    out.set_tracking(mouth=False)
+    sent2 = dict(out.update({}, now=0.2))
+    assert P + "v2/JawOpen" not in sent2
+    assert out._fields["JawOpen"] == pytest.approx(0.75)
+
+
+def test_native_face_tracking_blob_and_switching():
+    from opencymple.outputs.avatar import AvatarInfo
+
+    u = V.unified_from_fields(fields(
+        EyeYaw_R=0.5, EyePitch_R=0.25,
+        EyeYaw_L=0.5, EyePitch_L=-0.5,
+        EyeLidCloseRight=1.0, EyeLidCloseLeft=0.2,
+        Eye_Pupil_Right=0.6, Eye_Pupil_Left=0.4,
+        JawOpen=1.0, MouthSmileRight=0.5, TongueOut=0.4,
+    ))
+    blob = V.native_face_blob(u)
+    assert len(blob) == 102
+    assert blob[0] == round(0.5 * 255) and blob[1] == 0          # EyeLookOutRight / EyeLookInRight
+    assert blob[2] == round(0.25 * 255) and blob[3] == 0         # EyeLookUpRight / EyeLookDownRight
+    assert blob[4] == 0 and blob[5] == round(0.5 * 255)          # EyeLookOutLeft / EyeLookInLeft
+    assert blob[6] == 0 and blob[7] == round(0.5 * 255)          # EyeLookUpLeft / EyeLookDownLeft
+    assert blob[8] == 255 and blob[9] == round(0.2 * 255)        # EyeClosedRight / EyeClosedLeft
+    assert blob[10] == round(0.6 * 255)                          # PupilDilationRight
+    assert blob[11] == round(0.4 * 255)                          # PupilDilationLeft
+    assert blob[36] == 255                                       # JawOpen
+    assert blob[70] == round(0.5 * 255)                          # MouthCornerPullRight
+    assert blob[86] == round(0.4 * 255)                          # TongueOut
+
+    class Watcher:
+        version = 1
+        current = AvatarInfo("avtr_ft", "FT Avatar", [(P + "VRCEmote", int)], full_face_tracking=True, source="oscquery")
+
+    out = VRChatOutput(None, Watcher(), refresh_s=5.0, native_face_tracking=False)
+    assert out.messages(fields(JawOpen=0.5), now=0.0) == []
+
+    out.set_native_face_tracking(True)
+    msgs = out.messages(fields(JawOpen=1.0), now=0.1)
+    assert len(msgs) == 1 and msgs[0][0] == "/tracking/face/v1"
+    assert isinstance(msgs[0][1][0], bytes) and len(msgs[0][1][0]) == 102
+    assert msgs[0][1][0][36] == 255
+    assert out.messages(fields(JawOpen=1.0), now=0.2) == []      # unchanged blob suppressed
+    assert len(out.messages(fields(JawOpen=1.0), now=5.2)) == 1  # re-sent on refresh
+    assert parse(message(*msgs[0][0:1], *msgs[0][1])) == [("/tracking/face/v1", [msgs[0][1][0]])]
+
+    out.set_native_face_tracking(False)
+    assert out.messages(fields(JawOpen=0.5), now=5.3) == []
+
+
+def test_native_face_tracking_with_tracking_toggles():
+    f_all = dict.fromkeys(FIELDS, 0.0)
+    f_all.update(EyeYaw_L=0.5, EyeLidCloseLeft=0.8, Eye_Pupil_Left=0.4, JawOpen=0.8)
+
+    out = VRChatOutput(None, avatars=None, refresh_s=5.0, native_face_tracking=True)
+    msgs0 = out.update(f_all, now=0.0)
+    assert len(msgs0) == 1 and msgs0[0][0] == "/tracking/face/v1"
+    b0 = msgs0[0][1][0]
+    assert b0[5] == round(0.5 * 255) and b0[9] == round(0.8 * 255)
+    assert b0[11] == round(0.4 * 255) and b0[36] == round(0.8 * 255)
+
+    out.set_tracking(eyes=False)
+    msgs1 = out.update({"JawOpen": 0.6}, now=0.1)
+    b1 = msgs1[0][1][0]
+    assert b1[5] == round(0.5 * 255) and b1[9] == round(0.8 * 255) and b1[11] == round(0.4 * 255)
+    assert b1[36] == round(0.6 * 255)
+
+    out.set_tracking(mouth=False)
+    msgs2 = out.update({}, now=0.2)
+    assert msgs2 == []  # unchanged from msgs1, so not re-sent before refresh_s
+
+
+def test_runtime_shell_and_window_native_face_tracking(tmp_path, monkeypatch):
+    import argparse
+    import socket
+    from opencymple import models as M
+    from opencymple import settings as S
+    from opencymple.runtime import Runtime
+
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    monkeypatch.setenv("OPENCYMPLE_CONFIG", str(cfg))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run_dir))
+    monkeypatch.setattr(M, "load_models", lambda *a, **kw: {})
+    monkeypatch.setattr(M, "warmup", lambda *a, **kw: None)
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.settimeout(2.0)
+    port = sock.getsockname()[1]
+
+    opts = S.load_options()
+    opts["osc"]["target"] = "127.0.0.1:%d" % port
+    opts["osc"]["avatar"] = "none"
+    opts["native_face_tracking"] = True
+    S.save_options(opts)
+
+    PySide6 = pytest.importorskip("PySide6")
+    del PySide6
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from opencymple.ui.app import MainWindow
+    from opencymple.ui.shell import Shell
+
+    app = QApplication.instance() or QApplication([])
+    del app
+    rt = Runtime(S.resolve_ini(), str(tmp_path))
+    args = argparse.Namespace(no_osc=False, osc_listen=0)
+    shell = Shell(rt, args, S.load_options())
+    win = None
+    try:
+        assert rt.native_face_tracking is True
+        assert rt.vrchat is not None and rt.vrchat.native_face_tracking is True
+        rt.vrchat.update(dict.fromkeys(FIELDS, 0.0) | {"JawOpen": 0.5}, now=1.0)
+        datagram, _ = sock.recvfrom(4096)
+        decoded = parse(datagram)
+        assert len(decoded) == 1 and decoded[0][0] == "/tracking/face/v1"
+        assert len(decoded[0][1][0]) == 102 and decoded[0][1][0][36] == round(0.5 * 255)
+
+        win = MainWindow(rt, args, shell.opts, shell=shell)
+        assert win.native_ft_toggle.isChecked() is True
+        win.native_ft_toggle.setChecked(False)
+        assert rt.native_face_tracking is False
+        assert rt.vrchat.native_face_tracking is False
+        assert S.load_options()["native_face_tracking"] is False
+
+        win.native_ft_toggle.setChecked(True)
+        assert rt.native_face_tracking is True
+        assert rt.vrchat.native_face_tracking is True
+        assert S.load_options()["native_face_tracking"] is True
+
+        # Restarting OSC via _apply_osc preserves native_face_tracking
+        win._apply_osc()
+        assert rt.vrchat.native_face_tracking is True
+    finally:
+        if win is not None:
+            win.close()
+        shell.server.close()
+        shell.tray.hide()
+        rt.stop()
+        sock.close()

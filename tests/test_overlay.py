@@ -195,3 +195,51 @@ def test_textures_paint(qt):
     assert img.pixelColor(2, 2).alpha() == 0                          # transparent outside the disc
     assert X.paint_text([("Point 5 of 13", X.TEXT, 46)]).pixelColor(X.TEXT_W // 2, 10).alpha() > 0
     assert X.paint_glow().pixelColor(X.GLOW_PX // 2, X.GLOW_PX // 2).alpha() == 0
+    rec = X.paint_main(current=0, recenter=True)
+    px0, py0 = X.dot_pixel(0)
+    assert rec.pixelColor(int(px0), int(py0) - 8).red() > 200
+    px5, py5 = X.dot_pixel(5)
+    assert rec.pixelColor(int(px5), int(py5)).alpha() == 0          # only the center dot is drawn
+
+
+def test_recenter_overlay_flow(qt):
+    from opencymple.ui import xr_overlay as X
+
+    class RecenterRuntime(FakeRuntime):
+        def __init__(self, result):
+            super().__init__()
+            self.result = result
+            self.recentered = 0
+
+        def recenter(self, wait=True):
+            self.recentered += 1
+            return self.result
+
+    # Success path: adjusts height, trigger starts recenter, saves geometry and reaches DONE
+    rt = RecenterRuntime({0: {"gaze": "ok"}, 1: {"gaze": "ok"}})
+    x = FakeXr()
+    h = X.HeadsetCalibration(rt, mode="recenter")
+    assert h.state == X.CAPTURE and h.current_point() == 0
+    assert "Recenter eyes" == h.text_lines()[0][0]
+    quads = h.layout(x, "main", "glow", "text", 0.0)
+    assert [q[0] for q in quads] == ["main", "glow", "text"]
+    h.handle_input(x, (0.0, 1.0, (0.0, 0.0), (False, False)), 0.05, 0.0)
+    assert h.geometry.y > Y
+    press(h, x, inp_hand=0)
+    assert h.state == X.PREPARING
+    h._prep.join(2)
+    h._prepared(x, now=5.0)
+    assert rt.recentered == 1 and rt.geometry == (h.geometry.y, h.geometry.scale)
+    assert h.state == X.DONE and h.done_at == 5.0 + X.DONE_CLOSE_S
+    assert x.pulses == [0]
+
+    # Failure path: keeps overlay open in CAPTURE for retry, B closes
+    rt_bad = RecenterRuntime({0: "eye is closed or half closed", 1: "no fresh eye input"})
+    x_bad = FakeXr()
+    h_bad = X.HeadsetCalibration(rt_bad, mode="recenter")
+    press(h_bad, x_bad, inp_hand=1)
+    h_bad._prep.join(2)
+    h_bad._prepared(x_bad, now=1.0)
+    assert h_bad.state == X.CAPTURE and "Could not recenter" in h_bad.message
+    h_bad.handle_input(x_bad, (0.0, 0.0, (0.0, 0.0), (False, True)), 0.01, 1.1)
+    assert h_bad._stop.is_set()

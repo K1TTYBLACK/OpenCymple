@@ -68,6 +68,7 @@ class Runtime:
         self.pipeline = Pipeline(self.models, self.calib)
         self.ingest = Ingest(self.pipeline.on_frame)
         self.src = self.watcher = self.vrchat = self.sender = None
+        self.native_face_tracking = False
         self.source_desc = None
         self.roi_model = None
         from .calib import EyeCalibrator
@@ -103,12 +104,21 @@ class Runtime:
         self.flush()
 
     # ---- VRChat OSC (Mode A) -------------------------------------------------------------
-    def start_osc(self, target="127.0.0.1:9000", avatar="auto", listen_port=9001, config_dir=""):
+    def set_native_face_tracking(self, enabled):
+        """Switch VRChat OSC output between legacy parameters and native /tracking/face/v1."""
+        self.native_face_tracking = bool(enabled)
+        if self.vrchat is not None:
+            self.vrchat.set_native_face_tracking(self.native_face_tracking)
+
+    def start_osc(self, target="127.0.0.1:9000", avatar="auto", listen_port=9001, config_dir="",
+                  native_face_tracking=None):
         from .outputs.avatar import AvatarWatcher, FixedAvatar, read_avatar_config
         from .outputs.osc import OscSender
         from .outputs.vrchat import VRChatOutput
 
         self.stop_osc()
+        if native_face_tracking is not None:
+            self.native_face_tracking = bool(native_face_tracking)
         host, _, port = target.rpartition(":")
         self.sender = OscSender(host or "127.0.0.1", int(port))
         if avatar == "auto":
@@ -120,7 +130,8 @@ class Runtime:
             avatars = None
         else:
             avatars = FixedAvatar(read_avatar_config(avatar))
-        self.vrchat = VRChatOutput(self.sender, avatars)
+        self.vrchat = VRChatOutput(self.sender, avatars, native_face_tracking=self.native_face_tracking)
+        self.vrchat.set_tracking(eyes=self.pipeline.eye_enabled, mouth=self.pipeline.mouth_enabled)
         self.pipeline.outputs.append(self.vrchat)
         log.info("VRChat OSC output to %s:%s (avatar parameters: %s)", host or "127.0.0.1", port, avatar)
         return self.vrchat
@@ -140,6 +151,23 @@ class Runtime:
         setattr(self.calib, attr, float(value))
         self.pipeline.reconfigure()
         self.writer.set("OSC", C.OSC_SETTING_KEYS[attr], float(value))
+
+    def set_squint_comp_mode(self, mode):
+        mode = mode if mode in C.SQUINT_COMP_MODES else "offset"
+        self.calib.eye_squint_comp_mode = mode
+        self.pipeline.reconfigure()
+        self.writer.set("OSC", "eyeSquintCompensationMode", mode)
+
+    def set_tracking_enabled(self, eyes=None, mouth=None):
+        if eyes is not None:
+            self.pipeline.set_eye_enabled(eyes)
+        if mouth is not None:
+            self.pipeline.set_mouth_enabled(mouth)
+        if self.vrchat is not None:
+            self.vrchat.set_tracking(eyes=eyes, mouth=mouth)
+
+    def set_fake_pupil(self, on):
+        self.pipeline.set_fake_pupil(on)
 
     def set_switch(self, slot, on):
         self.calib.switches[slot] = bool(on)

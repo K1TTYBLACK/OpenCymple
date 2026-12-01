@@ -24,6 +24,9 @@ class AfkDetector:
 
     def __init__(self):
         self.enabled = False
+        self.reset()
+
+    def reset(self):
         self.away = False
         self.seen = False                    # any eye frame so far (before that there is nothing to reset)
         self.lit = [None, None]              # per eye: time of the last lit frame

@@ -13,7 +13,7 @@ Function names in comments are the addresses each helper mirrors.
 import math
 
 from .calibration import EYE_AMP_KEYS, MOUTH_AMP_NAMES, amp_slots
-from .eye import neutral_rescale
+from .eye import is_pupil_found, neutral_rescale
 from .gaze import GazeSolver, OneEuro, clamp, feature_mode0, feature_mode2
 
 EYE_SEEN_S = 0.2           # the 100 ms flag-refresh timer ages the "eye present" mask
@@ -186,26 +186,37 @@ class EyeCore:
     def __init__(self, calib):
         self.cal = calib
         self.eyes = calib.eyes
+        self.calibrator = None               # calib.EyeCalibrator; samples features during coarse calibration
+        self.fake_pupil = False
+        self.gaze = GazeSolver(
+            meshes=[e.mesh for e in calib.eyes],
+            mesh_valid=tuple(bool(e.mesh) and e.mesh_valid and calib.precise_gaze for e in calib.eyes),
+            feature_mode=tuple(e.feature_mode for e in calib.eyes),
+            ranges={i: {"yaw": e.range_yaw, "pitch": e.range_pitch} for i, e in enumerate(calib.eyes)},
+            squint_comp_mode=calib.eye_squint_comp_mode,
+            precise=calib.precise_gaze)
+        self.reset()
+
+    def reset(self):
+        """Clear dynamic tracking state and filter history while keeping calibration."""
         self.lm = [None, None]               # landmarks with filtered pt7 (this+0x408 + eye*0x5c)
         self.expr = [None, None]             # raw blendshape_output[3]
         self.seen = [-math.inf, -math.inf]
+        self.pupil_found = [True, True]
         self.pt7 = [[OneEuro(*PT7_FILTER), OneEuro(*PT7_FILTER)] for _ in range(2)]
         z = lambda: [0.0, 0.0]
         self.lid, self.raw_lid, self.squint = z(), z(), z()
         self.wide, self.lower, self.inner, self.outer, self.pinch = z(), z(), z(), z(), z()
         self.sm_state, self.sm_init = z(), [False, False]
         self.wide_raw = z()                  # neutral-rescaled widen before smoothing (+0x115C), pt7 blend input
-        self.calibrator = None               # calib.EyeCalibrator; samples features during coarse calibration
         self.lid_filters = [OneEuro(), OneEuro()]
         self.expr_filters = {k: [OneEuro(*EXPR_FILTER), OneEuro(*EXPR_FILTER)]
                              for k in ("squint", "wide", "lower", "inner", "outer", "pinch")}
         self.post_filters = {k: [OneEuro(*POST_FILTER), OneEuro(*POST_FILTER)] for k in ("wide", "lower", "inner")}
-        self.gaze = GazeSolver(
-            meshes=[e.mesh for e in calib.eyes],
-            mesh_valid=tuple(bool(e.mesh) and e.mesh_valid and calib.precise_gaze for e in calib.eyes),
-            feature_mode=tuple(e.feature_mode for e in calib.eyes),
-            ranges={i: {"yaw": e.range_yaw, "pitch": e.range_pitch} for i, e in enumerate(calib.eyes)},
-            precise=calib.precise_gaze)
+        self.gaze.prev = [0.0, 0.0, 0.0, 0.0]
+        self.gaze.filtered = (0.0, 0.0, 0.0)
+        self.gaze.features = [None, None]
+        self.gaze.filters = [OneEuro() for _ in range(3)]
         self.configure()
 
     def configure(self):
@@ -214,7 +225,8 @@ class EyeCore:
         c = self.cal
         for f in self.lid_filters:
             f.set_params(*expression_filter_params(c.eye_expression_filter))
-        self.gaze.configure(c.eye_gaze_filter, c.eye_gaze_amplitude, c.eye_squint_gaze_compensation)
+        self.gaze.configure(c.eye_gaze_filter, c.eye_gaze_amplitude,
+                            c.eye_squint_gaze_compensation, c.eye_squint_comp_mode)
         self.amp = dict(zip(EYE_AMP_KEYS, amp_slots(c.amps)[len(MOUTH_AMP_NAMES):]))
 
     def reload_calibration(self):
@@ -240,7 +252,7 @@ class EyeCore:
                         self.post_filters[n][eye] = OneEuro(*POST_FILTER)
 
     # ---------------------------------------------------------------- input
-    def on_landmarks(self, eye, landmarks, expression, t):
+    def on_landmarks(self, eye, landmarks, expression, t, pupil_found=None):
         """sub_1800b78f0: pt7 is low-passed in place when valid, its filters reset otherwise."""
         lm = [tuple(map(float, p)) for p in landmarks]
         x, y = lm[7]
@@ -251,6 +263,7 @@ class EyeCore:
         self.lm[eye] = lm
         self.expr[eye] = [float(v) for v in expression]
         self.seen[eye] = t
+        self.pupil_found[eye] = is_pupil_found(lm, eye) if pupil_found is None else bool(pupil_found)
 
     # ---------------------------------------------------------------- per-eye pieces
     def _raw_yaw(self, lm, eye):
@@ -388,7 +401,8 @@ class EyeCore:
         self.wide_raw = list(widen)
         lid_close = tuple(max(self.lid[e], self.raw_lid[e]) for e in (0, 1))
         g = self.gaze.step(self.lm[0] if present[0] else None, self.lm[1] if present[1] else None,
-                           widen=widen, lid_close=lid_close, squint=tuple(self.squint), now=now)
+                           widen=widen, lid_close=lid_close, squint=tuple(self.squint),
+                           pupil_found=tuple(self.pupil_found), now=now)
         cal = self.calibrator
         if cal is not None and cal.coarse is not None:                # sub_1800c0950 while coarse runs
             for e in (0, 1):
@@ -448,6 +462,9 @@ class EyeCore:
             f[12], f[13] = symmetrize(f[12], f[13], w)
         f[18] = clamp01(f[12] * a["Amp_BrowPinch"])
         f[19] = clamp01(f[13] * a["Amp_BrowPinch"])
+        if self.fake_pupil:
+            f[4] = clamp01(0.5 * (1.0 + f[6] - f[10]))
+            f[5] = clamp01(0.5 * (1.0 + f[7] - f[11]))
         return f
 
 
@@ -520,6 +537,9 @@ class MouthCore:
 
     def __init__(self, calib):
         self.cal = calib
+        self.reset()
+
+    def reset(self):
         self.filters = [OneEuro() for _ in range(MOUTH_CHANNELS)]            # bank +0x12E8
         self.raw = None                                                       # this+0x126C
         self.configure()

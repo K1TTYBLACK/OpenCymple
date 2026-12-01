@@ -172,3 +172,131 @@ def test_mouth_roi_resets_when_ui_changes_it():
     tr.last_roi_ms = 20                                   # within the 1 s ROI interval
     obs = tr.process(frame, now_ms=30)
     assert obs.quad is not None and tr.last_roi_ms == 30  # re-detected at once
+
+
+def test_is_pupil_found_and_eyelid_squint_mode():
+    import numpy as np
+    from opencymple.eye import is_pupil_found
+
+    open_lm = [(0.2, 0.5), (0.8, 0.5), (0.35, 0.40), (0.65, 0.40), (0.35, 0.60), (0.65, 0.60), (0.5, 0.50), (0.5, 0.55)]
+    assert is_pupil_found(open_lm, 0)
+    lit_crop = np.full((96, 96), 150, np.uint8)
+    lit_crop[44:52, 44:52] = 40
+    assert is_pupil_found(open_lm, 0, lit_crop)
+
+    # Non-finite, out of crop, or outside upper/lower lids -> not found
+    bad_nan = list(open_lm)
+    bad_nan[6] = (float("nan"), 0.5)
+    assert not is_pupil_found(bad_nan, 0)
+    bad_oob = list(open_lm)
+    bad_oob[6] = (1.1, 0.5)
+    assert not is_pupil_found(bad_oob, 0)
+    above_lid = list(open_lm)
+    above_lid[6] = (0.5, 0.35)
+    assert not is_pupil_found(above_lid, 0)
+    below_lid = list(open_lm)
+    below_lid[6] = (0.5, 0.65)
+    assert not is_pupil_found(below_lid, 0)
+
+    # Narrow opening with no dark pupil visible in crop -> not found
+    squint_lm = [(0.2, 0.5), (0.8, 0.5), (0.35, 0.46), (0.65, 0.46), (0.35, 0.56), (0.65, 0.56), (0.5, 0.51), (0.5, 0.55)]
+    bright_crop = np.full((96, 96), 150, np.uint8)
+    assert not is_pupil_found(squint_lm, 0, bright_crop)
+    assert not is_pupil_found(open_lm, 0, np.full((96, 96), 10, np.uint8))  # dark / headset-off crop
+
+    # Eyelid fallback squint mode: normal pupils keep gaze; disappeared pupils center vertical gaze
+    cal = Calibration(precise_gaze=False, eye_squint_comp_mode="eyelids", eye_squint_gaze_compensation=0.8)
+    for e in cal.eyes:
+        e.range_yaw = (-0.2, 0.0, 0.2)
+        e.range_pitch = (-0.2, 0.0, 0.2)
+        e.squint_values = (0.0, 0.1, 1.0)
+    core = F.EyeCore(cal)
+    look_up_left = [(0.2, 0.5), (0.8, 0.5), (0.35, 0.38), (0.65, 0.38), (0.35, 0.62), (0.65, 0.62),
+                    (0.58, 0.43), (0.5, 0.50)]
+    for i in range(10):
+        t = i * 0.02
+        core.on_landmarks(0, look_up_left, (0.0, 0.0, 0.0), t, pupil_found=True)
+        core.on_landmarks(1, look_up_left, (0.0, 0.0, 0.0), t, pupil_found=True)
+        f = core.build(t)
+    assert f[0] > 0.3 and f[2] < -0.2
+
+    # When both pupils disappear, pitch and yaw settle to center (0.0, 0.0)
+    for i in range(10, 60):
+        t = i * 0.02
+        core.on_landmarks(0, squint_lm, (0.0, 0.0, 0.0), t, pupil_found=False)
+        core.on_landmarks(1, squint_lm, (0.0, 0.0, 0.0), t, pupil_found=False)
+        f = core.build(t)
+    assert all(abs(f[j]) < 0.05 for j in range(4))
+
+
+def test_fake_pupil_depends_on_eyelid_openness():
+    cal = Calibration(precise_gaze=False)
+    for e in cal.eyes:
+        e.center_refs = (0.4, 0.4, 0.6, 0.6)
+        e.lid_values = (0.16, 0.04, 0.20)
+        e.neutral = (0.0, 0.0, 0.0)
+    cal.amps = {"Amp_EyeWide": 1.0}
+    core = F.EyeCore(cal)
+
+    def run_pose(uo, lo, widen_expr):
+        lm = [(0.2, 0.5), (0.8, 0.5), (0.35, uo), (0.65, uo), (0.35, lo), (0.65, lo), (0.5, 0.5), (0.5, 0.55)]
+        for i in range(80):
+            t = i * 0.02
+            core.on_landmarks(0, lm, (widen_expr, 0.0, 0.0), t, pupil_found=True)
+            core.on_landmarks(1, lm, (widen_expr, 0.0, 0.0), t, pupil_found=True)
+            f = core.build(t)
+        return f
+
+    # Off by default -> Eye_Pupil stays 0.0
+    f_off = run_pose(0.45, 0.55, 0.0)
+    assert f_off[4] == 0.0 and f_off[5] == 0.0
+
+    core.fake_pupil = True
+    f_wide = run_pose(0.40, 0.60, 1.0)
+    core.reset()
+    core.fake_pupil = True
+    f_relaxed = run_pose(0.40, 0.60, 0.0)
+    core.reset()
+    core.fake_pupil = True
+    f_squint = run_pose(0.46, 0.54, 0.0)
+    core.reset()
+    core.fake_pupil = True
+    f_closed = run_pose(0.49, 0.51, 0.0)
+    assert f_wide[4] < f_relaxed[4] < f_squint[4] < f_closed[4]
+    assert f_wide[4] == pytest.approx(0.0, abs=0.02)
+    assert f_relaxed[4] == pytest.approx(0.5, abs=0.02)
+    assert f_closed[4] == pytest.approx(1.0, abs=0.02)
+
+
+def test_pipeline_tracking_toggles_isolate_eye_and_mouth():
+    from types import SimpleNamespace
+    import numpy as np
+    from opencymple import protocol as P
+    from opencymple.params import FIELDS
+    from opencymple.pipeline import Pipeline
+
+    p = Pipeline({}, Calibration())
+    p.afk.enabled = True
+    p.afk.on_eye(SimpleNamespace(eye=0, crop=np.full((96, 96), 12, np.uint8), t=0.0))
+    lm = [(0.2, 0.5), (0.8, 0.5), (0.35, 0.4), (0.65, 0.4), (0.35, 0.6), (0.65, 0.6), (0.5, 0.5), (0.5, 0.55)]
+    p.face.on_landmarks(0, lm, (0.0, 0.0, 0.0), 0.1)
+    p.mouth_core.on_values([0.8] * 30)
+    assert p.build_packet(0.2) is not None
+
+    # Disabling eye tracking suppresses AFK so mouth tracking continues, and freezes eye fields
+    p.set_eye_enabled(False)
+    assert not p.afk.away
+    pkt = p.build_packet(5.0)
+    assert pkt is not None and "EyeYaw_L" in pkt and pkt["JawOpen"] > 0.0
+    assert p.snapshot()["gaze"] is not None
+
+    # Disabling mouth tracking too keeps sending frozen eye and mouth fields
+    p.set_mouth_enabled(False)
+    pkt2 = p.build_packet(5.1)
+    assert pkt2 is not None and "EyeYaw_L" in pkt2 and pkt2["JawOpen"] > 0.0
+    assert p.snapshot()["mouth_fields"] is not None
+
+    # Frames for disabled streams are ignored
+    p.on_frame(SimpleNamespace(stream=0, seq=1, jpeg=b"", source="x", t=5.2))
+    p.on_frame(SimpleNamespace(stream=P.MOUTH_V1_STREAM, seq=1, jpeg=b"", source="x", t=5.2))
+    assert not p.workers

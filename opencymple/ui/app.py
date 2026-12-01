@@ -1,10 +1,10 @@
 """`opencymple-linux gui`: the pipeline of `run` plus a window in the same process.
 
-Sidebar, upper deck: the 70 values, Cymple's eye and mouth settings, the 28 amplitudes and the VRChat
-output. Lower deck: the log window and the settings copy's import and export. Beside the pages:
-previews (the eyes' model inputs with landmarks, the mouth's camera frame, rates) and the gaze plot.
-Every change applies at once and is saved to our settings copy (settings.py) after a short pause;
-The settings copy is imported from and exported to a file of the user's choice.
+Sidebar, upper deck: Quick (quick settings and the 70 live values), Eyelids, Gaze, Mouth, the 28
+amplitudes, and VRChat (output). Lower deck: the log window and the settings copy's import and export.
+Beside the pages: previews (the eyes' model inputs with landmarks, the mouth's camera frame, rates) and
+the gaze plot. Every change applies at once and is saved to our settings copy (settings.py) after a
+short pause; the settings copy is imported from and exported to a file of the user's choice.
 """
 import logging
 import os
@@ -32,25 +32,28 @@ from ..runtime import Runtime
 from .. import desktop
 from ..desktop import icon_path
 from .icons import icon
-from .widgets import LANDMARK_COLORS, GazeView, ImageView, LogView, SliderRow, ValueBars, dim, gray_qimage
+from .widgets import LANDMARK_COLORS, GazeView, ImageView, LogView, SliderRow, ValueBars, WheelFreeComboBox, dim, gray_qimage
 from .xr_overlay import HeadsetLauncher
 
 log = logging.getLogger(__name__)
 RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "resources")
 
-# Cymple's eye page (Cympleeye QML): attribute, title, from, to, step, decimals, description
-EYE_SLIDERS = (
+# Cymple's eye page (Cympleeye QML), split into Eyelids and Gaze: attribute, title, from, to, step, decimals, description
+EYELID_SLIDERS = (
     ("eye_expression_filter", "Eyelid smoothing", 0.0, 0.5, 0.01, 2, None),
-    ("eye_gaze_filter", "Gaze smoothing", 0.2, 1.0, 0.01, 2, None),
     ("eye_blink_close_amplitude", "Eye closing", 0.1, 0.3, 0.01, 2,
      "Higher values close the eyes more easily; raise it when the eyes do not close fully."),
+)
+GAZE_SLIDERS = (
+    ("eye_gaze_filter", "Gaze smoothing", 0.2, 1.0, 0.01, 2, None),
     ("eye_gaze_amplitude", "Gaze range", 0.5, 1.0, 0.01, 2, "Lower values make eye movement smaller."),
     ("eye_squint_gaze_compensation", "Squint compensation", 0.0, 1.0, 0.01, 2,
      "Raise it when squinting makes the eyes look up."),
     ("eye_gaze_sync_rate", "Eye sync", 0.0, 100.0, 1.0, 0, None),
 )
 # EyeOsc QML: switch slot, title
-EYE_SWITCHES = ((7, "Flip vertical gaze"), (9, "Sync eyelids"))
+EYELID_SWITCH = (9, "Sync eyelids")
+GAZE_SWITCH = (7, "Flip vertical gaze")
 # Amplitude page: slider i drives slot i (labels as Cymple's page has them), eye sliders first
 AMP_LABELS = ("Nose sneer", "Cheek raise", "Cheek puff", "Cheek suck", "Jaw left/right", "Jaw forward",
               "Jaw open", "Mouth close", "Mouth left/right", "Lip suck", "Lip funnel", "Lip pucker",
@@ -61,11 +64,12 @@ AMP_ORDER = (23, 24, 25, 26, 27) + tuple(range(23))
 INACTIVE_FIELDS = ("Eye_Pupil_Left", "Eye_Pupil_Right", "TongueCurlUp", "TongueBendDown", "TongueWide")
 TARGET_RE = re.compile(r"^[\w.\-]+:\d{1,5}$")
 FAST_MS, SLOW_EVERY, SAVE_DELAY_MS = 33, 8, 600
-NARROW_WIDTH = 1280                              # below this the previews move into a tab before Output
+NARROW_WIDTH = 1280                              # below this the previews move into a tab before VRChat
 NO_MAX_WIDTH = 16777215                          # Qt's "no maximum" (QWIDGETSIZE_MAX is not exported to Python)
 # Sidebar buttons by label. Upper deck: the pages in tab order (Previews when narrow); lower deck: Logs, Settings
-NAV_ICONS = {"Values": "activity", "Eyes": "eye", "Mouth": "smile", "Amplitudes": "sliders-horizontal",
-             "Previews": "scan-eye", "Output": "send", "Logs": "scroll-text", "Settings": "settings"}
+NAV_ICONS = {"Quick": "activity", "Eyelids": "eye", "Gaze": "scan-eye", "Mouth": "smile",
+             "Amplitudes": "sliders-horizontal", "Previews": "scan-eye", "VRChat": "send",
+             "Logs": "scroll-text", "Settings": "settings"}
 
 
 def _card(title):
@@ -263,12 +267,16 @@ class MainWindow(QMainWindow):
         self.previews_area = QScrollArea()
         self.previews_area.setWidgetResizable(True)
         self.previews_area.setWidget(self._build_previews())
-        self.tabs.addTab(self._build_values_tab(), "Values")
-        self.tabs.addTab(_scroll(self._build_eye_tab()), "Eyes")
+        self.eye_sliders = {}
+        self.eye_switches = {}
+        self.quick_page = self._build_quick_tab()
+        self.tabs.addTab(self.quick_page, "Quick")
+        self.tabs.addTab(_scroll(self._build_eyelids_tab()), "Eyelids")
+        self.tabs.addTab(_scroll(self._build_gaze_tab()), "Gaze")
         self.tabs.addTab(_scroll(self._build_mouth_tab()), "Mouth")
         self.tabs.addTab(_scroll(self._build_amp_tab()), "Amplitudes")
         self.output_page = _scroll(self._build_output_tab())
-        self.tabs.addTab(self.output_page, "Output")
+        self.tabs.addTab(self.output_page, "VRChat")
         self.logs_page = self._build_logs_tab()
         self.tabs.addTab(self.logs_page, "Logs")
         self.settings_page = _scroll(self._build_settings_tab())
@@ -311,6 +319,7 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._refresh)
         self.timer.start()
         self._sync_nav()
+        self._sync_calibration_buttons()
         self._place_previews(self.width() < NARROW_WIDTH)
         for button in self.findChildren(QAbstractButton):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -324,12 +333,12 @@ class MainWindow(QMainWindow):
         box = QVBoxLayout(inner)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(8)
-        for i in range(4):                                         # upper deck: Values .. Amplitudes
+        for i in range(self.tabs.indexOf(self.output_page)):          # upper deck: Quick .. Amplitudes
             box.addWidget(self._nav_button(self.tabs.widget(i), self.tabs.tabText(i)))
         self.previews_nav = self._nav_button(self.previews_area, "Previews")   # shown when narrow
         self.previews_nav.hide()
         box.addWidget(self.previews_nav)
-        box.addWidget(self._nav_button(self.output_page, "Output"))
+        box.addWidget(self._nav_button(self.output_page, "VRChat"))
         box.addStretch(1)
         box.addWidget(self._nav_button(self.logs_page, "Logs"))      # lower deck: Logs, Settings
         box.addWidget(self._nav_button(self.settings_page, "Settings"))
@@ -457,11 +466,14 @@ class MainWindow(QMainWindow):
         grid.setRowStretch(1, 1)
         return w
 
-    def _build_values_tab(self):
-        self.bars = ValueBars(FIELDS, signed=FIELDS[:4], inactive=INACTIVE_FIELDS)
+    def _build_quick_tab(self):
+        fake_on = bool(self.opts.get("fake_pupil", {}).get("enabled", False))
+        inactive = tuple(f for f in INACTIVE_FIELDS if not (fake_on and f.startswith("Eye_Pupil_")))
+        self.bars = ValueBars(FIELDS, signed=FIELDS[:4], inactive=inactive)
         w = QWidget()
         box = QVBoxLayout(w)
-        card, inner = _card("Values")
+
+        card, inner = _card("Quick settings")
         self.afk_toggle = ToggleRow("AFK Detection")
         self.afk_toggle.setChecked(self.opts["afk"]["enabled"])
         self.rt.pipeline.afk.enabled = self.afk_toggle.isChecked()
@@ -472,32 +484,111 @@ class MainWindow(QMainWindow):
         self.afk_status = QLabel("Headset off: sending default values")
         self.afk_status.hide()                   # shown while the headset is off
         inner.addWidget(self.afk_status)
+        self.native_ft_toggle = ToggleRow("Native Face Tracking")
+        self.native_ft_toggle.setChecked(bool(self.opts.get("native_face_tracking", False)))
+        self.rt.set_native_face_tracking(self.native_ft_toggle.isChecked())
+        self.native_ft_toggle.toggled.connect(self._native_ft_toggled)
+        inner.addWidget(self.native_ft_toggle)
+        inner.addWidget(_note("Enable for avatars with new Face Tracking system"))
+        box.addWidget(card)
+
+        card, inner = _card("Tracking")
+        tr = self.opts.get("tracking", {})
+        self.eye_tracking_toggle = ToggleRow("Eye tracking")
+        self.eye_tracking_toggle.setChecked(bool(tr.get("eyes", True)))
+        self.rt.set_tracking_enabled(eyes=self.eye_tracking_toggle.isChecked())
+        self.eye_tracking_toggle.toggled.connect(self._eye_tracking_toggled)
+        inner.addWidget(self.eye_tracking_toggle)
+        mouth_present = P.MOUTH_V1_STREAM in self.rt.pipeline.workers
+        self.mouth_tracking_toggle = ToggleRow("Mouth tracking")
+        self.mouth_tracking_toggle.setChecked(mouth_present and bool(tr.get("mouth", True)))
+        self.mouth_tracking_toggle.setEnabled(mouth_present)
+        self.rt.set_tracking_enabled(mouth=self.mouth_tracking_toggle.isChecked())
+        self.mouth_tracking_toggle.toggled.connect(self._mouth_tracking_toggled)
+        inner.addWidget(self.mouth_tracking_toggle)
+        inner.addWidget(_note("Disable eye or mouth tracking individually to pause its inference and reset its values."))
+        box.addWidget(card)
+
+        card, inner = _card("Gaze calibration")
+        row = QHBoxLayout()
+        self.recenter_button = QPushButton("Recenter")
+        self.recenter_button.clicked.connect(self._recenter_button)
+        self.headset_button = QPushButton("Calibrate")
+        self.headset_button.setProperty("primary", True)
+        self.headset_button.clicked.connect(self._headset_button)
+        row.addWidget(self.recenter_button)
+        row.addWidget(self.headset_button)
+        row.addStretch(1)
+        inner.addLayout(row)
+        self.calib_status = QLabel()
+        self.calib_status.setWordWrap(True)
+        self.calib_status.hide()
+        inner.addWidget(self.calib_status)
+        box.addWidget(card)
+
+        card, inner = _card("Values")
         inner.addWidget(self.bars)
         box.addWidget(card)
         box.addStretch(1)
         return _scroll(w)
 
-    def _build_eye_tab(self):
+    def _add_eye_sliders(self, layout, specs):
         cal = self.rt.calib
-        w = QWidget()
-        box = QVBoxLayout(w)
-        card, inner = _card("Eye settings")
-        self.eye_sliders = {}
-        for attr, title, lo, hi, step, dec, desc in EYE_SLIDERS:
+        for attr, title, lo, hi, step, dec, desc in specs:
+            if attr == "eye_squint_gaze_compensation":
+                mode_row = QHBoxLayout()
+                mode_row.setContentsMargins(0, 0, 0, 0)
+                mode_row.setSpacing(12)
+                mode_label = QLabel("Squint compensation mode")
+                mode_label.setObjectName("rowTitle")
+                mode_row.addWidget(mode_label)
+                self.squint_mode = WheelFreeComboBox()
+                self.squint_mode.addItem("Pitch offset", "offset")
+                self.squint_mode.addItem("Center gaze when pupil not found", "eyelids")
+                self.squint_mode.setCurrentIndex(max(0, self.squint_mode.findData(cal.eye_squint_comp_mode)))
+                self.squint_mode.currentIndexChanged.connect(self._squint_mode_changed)
+                mode_row.addWidget(self.squint_mode, 1)
+                layout.addLayout(mode_row)
             s = SliderRow(title, lo, hi, step, dec, desc, default=getattr(C.Calibration(), attr))
             s.set_value(getattr(cal, attr))
             s.valueChanged.connect(lambda v, a=attr: self._changed(self.rt.set_eye_setting, a, v))
+            if attr == "eye_squint_gaze_compensation":
+                s.setVisible(cal.eye_squint_comp_mode == "offset")
             self.eye_sliders[attr] = s
-            inner.addWidget(s)
+            layout.addWidget(s)
+
+    def _add_eye_switch(self, layout, slot, title):
+        cb = ToggleRow(title)
+        self.eye_switches[slot] = cb
+        cb.setChecked(bool(self.rt.calib.switches.get(slot)))
+        cb.toggled.connect(lambda on, s=slot: self._changed(self.rt.set_switch, s, on))
+        layout.addWidget(cb)
+
+    def _build_eyelids_tab(self):
+        w = QWidget()
+        box = QVBoxLayout(w)
+        card, inner = _card("Eyelid settings")
+        self._add_eye_sliders(inner, EYELID_SLIDERS)
         box.addWidget(card)
-        card, inner = _card("Eye switches")
-        self.eye_switches = {}
-        for slot, title in EYE_SWITCHES:
-            cb = ToggleRow(title)
-            self.eye_switches[slot] = cb
-            cb.setChecked(bool(cal.switches.get(slot)))
-            cb.toggled.connect(lambda on, s=slot: self._changed(self.rt.set_switch, s, on))
-            inner.addWidget(cb)
+        card, inner = _card("Eyelid switches")
+        self._add_eye_switch(inner, *EYELID_SWITCH)
+        box.addWidget(card)
+        box.addStretch(1)
+        return w
+
+    def _build_gaze_tab(self):
+        w = QWidget()
+        box = QVBoxLayout(w)
+        card, inner = _card("Gaze settings")
+        self._add_eye_sliders(inner, GAZE_SLIDERS)
+        box.addWidget(card)
+        card, inner = _card("Gaze switches")
+        self._add_eye_switch(inner, *GAZE_SWITCH)
+        self.fake_pupil_toggle = ToggleRow("Fake pupil dilation")
+        self.fake_pupil_toggle.setChecked(bool(self.opts.get("fake_pupil", {}).get("enabled", False)))
+        self.rt.set_fake_pupil(self.fake_pupil_toggle.isChecked())
+        self.fake_pupil_toggle.toggled.connect(self._fake_pupil_toggled)
+        inner.addWidget(self.fake_pupil_toggle)
         box.addWidget(card)
         card, inner = _card("Eye crop (ROI)")
         row = QHBoxLayout()
@@ -511,27 +602,6 @@ class MainWindow(QMainWindow):
         self.roi_status = QLabel()
         self.roi_status.hide()                   # shown once a calibration has run
         inner.addWidget(self.roi_status)
-        box.addWidget(card)
-        card, inner = _card("Gaze calibration")
-        inner.addWidget(_note("Recenter: look straight ahead with relaxed eyes. It updates the eye centre, the "
-                              "eyelid, squint and widen references and the expression neutral; in precise mode it "
-                              "also moves the 13-point calibration to the new centre."))
-        inner.addWidget(_note("Precise shows 13 dots to look at, one capture each (Cymple's full-view calibration). "
-                              "In the headset: left stick sets the size, right stick the height, right trigger "
-                              "starts; then look at each yellow dot and pull the trigger."))
-        row = QHBoxLayout()
-        recenter = QPushButton("Recenter both eyes")
-        recenter.clicked.connect(lambda: self.rt.recenter(wait=False))
-        self.headset_button = QPushButton("Calibrate in headset")
-        self.headset_button.setProperty("primary", True)
-        self.headset_button.clicked.connect(self._headset_button)
-        row.addWidget(recenter)
-        row.addWidget(self.headset_button)
-        row.addStretch(1)
-        inner.addLayout(row)
-        self.calib_status = QLabel()
-        self.calib_status.setWordWrap(True)
-        inner.addWidget(self.calib_status)
         box.addWidget(card)
         box.addStretch(1)
         return w
@@ -746,6 +816,44 @@ class MainWindow(QMainWindow):
         self.opts["afk"]["enabled"] = on
         S.save_options(self.opts)
 
+    def _native_ft_toggled(self, on):
+        on = bool(on)
+        self.rt.set_native_face_tracking(on)
+        self.opts["native_face_tracking"] = on
+        S.save_options(self.opts)
+
+    def _squint_mode_changed(self, _index=None):
+        mode = self.squint_mode.currentData()
+        self.rt.set_squint_comp_mode(mode)
+        self.eye_sliders["eye_squint_gaze_compensation"].setVisible(mode == "offset")
+        self.save_timer.start()
+
+    def _fake_pupil_toggled(self, on):
+        on = bool(on)
+        self.rt.set_fake_pupil(on)
+        self.opts.setdefault("fake_pupil", {})["enabled"] = on
+        S.save_options(self.opts)
+        if on:
+            self.bars.inactive.difference_update(("Eye_Pupil_Left", "Eye_Pupil_Right"))
+        else:
+            self.bars.inactive.update(("Eye_Pupil_Left", "Eye_Pupil_Right"))
+        self.bars.update()
+
+    def _eye_tracking_toggled(self, on):
+        on = bool(on)
+        if not on and self.headset.running:
+            self.headset.stop()
+        self.rt.set_tracking_enabled(eyes=on)
+        self.opts.setdefault("tracking", {})["eyes"] = on
+        S.save_options(self.opts)
+        self._sync_calibration_buttons()
+
+    def _mouth_tracking_toggled(self, on):
+        on = bool(on)
+        self.rt.set_tracking_enabled(mouth=on)
+        self.opts.setdefault("tracking", {})["mouth"] = on
+        S.save_options(self.opts)
+
     def _window_buttons_toggled(self, on):
         """Tiling window managers have no use for the title bar's buttons."""
         self.opts.setdefault("window", {})["buttons"] = on
@@ -787,11 +895,25 @@ class MainWindow(QMainWindow):
 
     def _headset_button(self):
         if self.headset.running:
-            self.headset.stop()
+            if self.headset.mode == "precise":
+                self.headset.stop()
+            self._sync_calibration_buttons()
             return
-        why = self.headset.start()
+        why = self.headset.start("precise")
         if why:
             self.rt.calib_status = why
+        self._sync_calibration_buttons()
+
+    def _recenter_button(self):
+        if self.headset.running:
+            if self.headset.mode == "recenter":
+                self.headset.stop()
+            self._sync_calibration_buttons()
+            return
+        why = self.headset.start("recenter")
+        if why:
+            self.rt.calib_status = why
+        self._sync_calibration_buttons()
 
     def _update_eye_status(self, last):
         self.roi_status.setText("Last calibration: %s" % last)
@@ -895,7 +1017,8 @@ class MainWindow(QMainWindow):
         o = self.opts["osc"]
         if self.osc_enabled.isChecked():
             try:
-                self.rt.start_osc(o["target"], o["avatar"], self.args.osc_listen, o["config_dir"])
+                self.rt.start_osc(o["target"], o["avatar"], self.args.osc_listen, o["config_dir"],
+                                  native_face_tracking=self.opts.get("native_face_tracking", False))
             except (OSError, ValueError) as e:
                 QMessageBox.warning(self, "VRChat output", "Cannot start the OSC output: %s" % e)
         else:
@@ -918,6 +1041,10 @@ class MainWindow(QMainWindow):
     def _sync_from_runtime(self):
         """Show the running calibration in the controls (after an import)."""
         cal = self.rt.calib
+        self.squint_mode.blockSignals(True)
+        self.squint_mode.setCurrentIndex(max(0, self.squint_mode.findData(cal.eye_squint_comp_mode)))
+        self.squint_mode.blockSignals(False)
+        self.eye_sliders["eye_squint_gaze_compensation"].setVisible(cal.eye_squint_comp_mode == "offset")
         for attr, s in self.eye_sliders.items():
             s.set_value(getattr(cal, attr))
         for slot, cb in self.eye_switches.items():
@@ -965,7 +1092,7 @@ class MainWindow(QMainWindow):
         if self.mouth_panel is not None:
             self._update_mouth_panel(self.mouth_panel, self.rt.pipeline.workers[P.MOUTH_V1_STREAM], snap["mouth"])
         self.gaze.set_state(snap["gaze"])
-        if self.tabs.currentIndex() == 0:
+        if self.tabs.currentWidget() is self.quick_page:
             fields = dict(snap["gaze"] or {})
             fields.update(snap["mouth_fields"] or {})
             self.bars.set_values(fields)
@@ -973,6 +1100,15 @@ class MainWindow(QMainWindow):
             self._refresh_slow(snap)
 
     def _update_eye_panel(self, panel, worker, obs):
+        if not self.rt.pipeline.eye_enabled:
+            if panel.last_obs is not None or panel.crop.image is not None or panel.last_raw is not None:
+                panel.last_raw = panel.last_obs = None
+                panel.raw.quad = None
+                panel.raw.set_image(None)
+                panel.crop.points = []
+                panel.crop.set_notice("")
+                panel.crop.set_image(None)
+            return
         frame = worker.last_frame
         if frame is not panel.last_raw:
             panel.last_raw = frame
@@ -983,9 +1119,17 @@ class MainWindow(QMainWindow):
         if obs is not None and obs is not panel.last_obs:
             panel.last_obs = obs
             panel.crop.points = [(float(x), float(y), c) for (x, y), c in zip(obs.landmarks, LANDMARK_COLORS)]
+            panel.crop.set_notice("Pupils not found" if not obs.pupil_found else "")
             panel.crop.set_image(gray_qimage(obs.crop))
 
     def _update_mouth_panel(self, panel, worker, obs):
+        if not self.rt.pipeline.mouth_enabled:
+            if panel.last_raw is not None or panel.raw.image is not None:
+                panel.last_raw = panel.last_obs = None
+                panel.raw.quad = panel.raw.rect = None
+                panel.raw.set_image(None)
+                panel.crop.set_image(None)
+            return
         m = self.rt.calib.mouth
         frame = worker.last_frame
         key = (id(frame), m.rotation)
@@ -1002,6 +1146,16 @@ class MainWindow(QMainWindow):
             panel.last_obs = obs
             panel.crop.set_image(gray_qimage(obs.crop))
 
+    def _sync_calibration_buttons(self):
+        hs_mode = self.headset.mode
+        headset_on = hs_mode is not None
+        left = self.rt.coarse_remaining()        # a coarse run started from the tray or the CLI
+        eyes_on = self.rt.pipeline.eye_enabled
+        self.headset_button.setText("Stop headset calibration" if hs_mode == "precise" else "Calibrate")
+        self.headset_button.setEnabled(hs_mode == "precise" or (not headset_on and left is None and eyes_on))
+        self.recenter_button.setText("Stop recentering" if hs_mode == "recenter" else "Recenter")
+        self.recenter_button.setEnabled(hs_mode == "recenter" or (not headset_on and left is None and eyes_on))
+
     def _refresh_slow(self, snap):
         self.log_view.refresh()
         rx = self.rt.ingest.snapshot()
@@ -1009,6 +1163,12 @@ class MainWindow(QMainWindow):
         if self.mouth_panel is not None:
             panels[P.MOUTH_V1_STREAM] = self.mouth_panel
         for stream, panel in panels.items():
+            if stream in P.EYE_STREAMS and not self.rt.pipeline.eye_enabled:
+                panel.stats.setText("eye tracking disabled")
+                continue
+            if stream == P.MOUTH_V1_STREAM and not self.rt.pipeline.mouth_enabled:
+                panel.stats.setText("mouth tracking disabled")
+                continue
             st = rx["streams"].get(stream)
             ws = self.rt.pipeline.workers[stream].stats()
             if not st:
@@ -1049,15 +1209,15 @@ class MainWindow(QMainWindow):
         self._update_amp_view()
         if self.rt.pipeline.afk.away == self.afk_status.isHidden():
             self.afk_status.setVisible(self.rt.pipeline.afk.away)
-        headset_on = self.headset.running
+        hs_mode = self.headset.mode
+        headset_on = hs_mode is not None
         status = self.rt.calib_status
         hs = self.headset.status()
         if hs:
             status = "%s%s" % (hs, ". " + status if status and headset_on else "")
         self.calib_status.setText(status)
-        left = self.rt.coarse_remaining()        # a coarse run started from the tray or the CLI
-        self.headset_button.setText("Stop headset calibration" if headset_on else "Calibrate in headset")
-        self.headset_button.setEnabled(headset_on or left is None)
+        self.calib_status.setVisible(bool(status))
+        self._sync_calibration_buttons()
         self.source_badge.setText(self.rt.source_desc or "-")
 
     # ---- shutdown ------------------------------------------------------------------------

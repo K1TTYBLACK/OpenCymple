@@ -21,7 +21,10 @@ AVATAR_DIR = "avatarParaments"
 OPTIONS_NAME = "opencymple.json"
 DEFAULT_OPTIONS = {"osc": {"enabled": True, "target": "127.0.0.1:9000", "avatar": "auto", "config_dir": ""},
                    "models_dir": "",
-                   "afk": {"enabled": False}}
+                   "afk": {"enabled": False},
+                   "tracking": {"eyes": True, "mouth": True},
+                   "fake_pupil": {"enabled": False},
+                   "native_face_tracking": False}
 
 
 def config_dir():

@@ -40,6 +40,10 @@ class Shell(QObject):
         self._buffers = {}
         self.reply_ready.connect(self._write_reply)
         self.rt.pipeline.afk.enabled = self.opts["afk"]["enabled"]
+        tr = self.opts.get("tracking", {})
+        self.rt.set_tracking_enabled(eyes=tr.get("eyes", True), mouth=tr.get("mouth", True))
+        self.rt.set_fake_pupil(self.opts.get("fake_pupil", {}).get("enabled", False))
+        self.rt.set_native_face_tracking(self.opts.get("native_face_tracking", False))
         self._start_osc()
         self.tray = QSystemTrayIcon(app_icon(), self)
         self.tray.setToolTip(APP_NAME)
@@ -64,7 +68,8 @@ class Shell(QObject):
         if not o["enabled"] or self.args.no_osc:
             return
         try:
-            self.rt.start_osc(o["target"], o["avatar"], self.args.osc_listen, o["config_dir"])
+            self.rt.start_osc(o["target"], o["avatar"], self.args.osc_listen, o["config_dir"],
+                              native_face_tracking=self.opts.get("native_face_tracking", False))
         except (OSError, ValueError) as e:
             log.error("cannot start the VRChat output: %s", e)
 

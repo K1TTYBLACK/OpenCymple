@@ -6,7 +6,7 @@ from collections import deque
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QPen, QPolygonF
-from PySide6.QtWidgets import (QDoubleSpinBox, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QSlider,
+from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QSlider,
                                QToolButton, QVBoxLayout, QWidget)
 
 from .. import logs
@@ -41,6 +41,7 @@ class ImageView(QWidget):
         self.image = None
         self.quad = self.rect = None
         self.points = []
+        self.notice = ""
         self.editable = False
         self._drag = None
         self.setMinimumSize(120, 90)
@@ -52,6 +53,11 @@ class ImageView(QWidget):
     def set_image(self, image):
         self.image = image
         self.update()
+
+    def set_notice(self, text):
+        if self.notice != text:
+            self.notice = text
+            self.update()
 
     def _target(self):
         if self.image is None or self.image.isNull():
@@ -101,6 +107,15 @@ class ImageView(QWidget):
         if self.caption:
             p.setPen(self.palette().color(QPalette.ColorRole.WindowText))
             p.drawText(QRectF(6, 4, self.width() - 12, 18), Qt.AlignmentFlag.AlignLeft, self.caption)
+        if self.notice:
+            fm = p.fontMetrics()
+            w = min(self.width() - 12, fm.horizontalAdvance(self.notice) + 18)
+            r = QRectF((self.width() - w) / 2, self.height() - 28, w, 22)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(8, 12, 20, 210))
+            p.drawRoundedRect(r, 6, 6)
+            p.setPen(QColor("#ff6b5b"))
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, self.notice)
         p.end()
 
     def mousePressEvent(self, e):
@@ -132,6 +147,11 @@ class WheelFreeSlider(QSlider):
 
 
 class WheelFreeSpinBox(QDoubleSpinBox):
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class WheelFreeComboBox(QComboBox):
     def wheelEvent(self, event):
         event.ignore()
 

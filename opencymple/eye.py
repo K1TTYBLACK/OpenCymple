@@ -11,6 +11,7 @@ Runtime path (cympleface.dll sub_18003f390):
 The ROI model (model0) does not run per frame. It runs only for ROI calibration
 (sub_180032370, "ROI calibration saved and will be reused at runtime"), see calibrate_roi().
 """
+import math
 import time
 from dataclasses import dataclass
 
@@ -35,6 +36,56 @@ class EyeObservation:
     t: float                     # time.monotonic() of the source frame
     seq: int = -1
     infer_ms: float = 0.0
+    pupil_found: bool = True
+
+
+def is_pupil_found(lm, eye, crop=None):
+    """True when pt6 lies inside valid eyelid bounds and (when crop is given) is not occluded."""
+    if lm is None or len(lm) < 8:
+        return False
+    px, py = float(lm[6][0]), float(lm[6][1])
+    if not (math.isfinite(px) and math.isfinite(py)) or not (0.0 <= px <= 1.0 and 0.0 <= py <= 1.0):
+        return False
+    x0, y0 = float(lm[0][0]), float(lm[0][1])
+    x1, y1 = float(lm[1][0]), float(lm[1][1])
+    if not (math.isfinite(x0) and math.isfinite(y0) and math.isfinite(x1) and math.isfinite(y1)):
+        return False
+    if max(abs(x0 - x1), abs(y0 - y1)) <= 0.01:
+        return False
+    if px < min(x0, x1) - 0.02 or px > max(x0, x1) + 0.02:
+        return False
+    if eye == RIGHT:
+        uo, ui, lo, li = float(lm[2][1]), float(lm[3][1]), float(lm[4][1]), float(lm[5][1])
+        outer_x, inner_x = x0, x1
+    else:
+        uo, ui, lo, li = float(lm[3][1]), float(lm[2][1]), float(lm[5][1]), float(lm[4][1])
+        outer_x, inner_x = x1, x0
+    if not (math.isfinite(uo) and math.isfinite(ui) and math.isfinite(lo) and math.isfinite(li)):
+        return False
+    if lo <= uo or li <= ui:
+        return False
+    span_x = inner_x - outer_x
+    t = min(max((px - outer_x) / span_x, 0.0), 1.0) if abs(span_x) > 1e-5 else 0.5
+    uy = uo * (1.0 - t) + ui * t
+    ly = lo * (1.0 - t) + li * t
+    if py < uy - 0.005 or py > ly + 0.005:
+        return False
+    open_ratio = (ly - uy) / max(math.hypot(x1 - x0, y1 - y0), 1e-5)
+    if open_ratio < 0.12:
+        return False
+    if crop is not None and crop.size:
+        h, w = crop.shape[:2]
+        med = float(np.median(crop))
+        if med < 30.0:
+            return False
+        if open_ratio < 0.20:
+            cx = min(max(int(round(px * (w - 1))), 0), w - 1)
+            cy = min(max(int(round(py * (h - 1))), 0), h - 1)
+            rad = max(2, round(5 * min(h, w) / 96))
+            patch = crop[max(0, cy - rad):min(h, cy + rad + 1), max(0, cx - rad):min(w, cx + rad + 1)]
+            if float(patch.min()) > 0.55 * med:
+                return False
+    return True
 
 
 def unmirror_points(pts, swaps):
@@ -79,8 +130,9 @@ class EyeTracker:
         expr = np.asarray(out["blendshape_output"], np.float32).reshape(-1)[:3]
         if self.eye == RIGHT:
             lm = unmirror_points(lm, LANDMARK_SWAPS)
+        found = is_pupil_found(lm, self.eye, crop)
         return EyeObservation(self.eye, lm, expr, crop, roi_used,
-                              time.monotonic() if t is None else t, seq, infer_ms)
+                              time.monotonic() if t is None else t, seq, infer_ms, found)
 
 
 def calibrate_roi(roi_model, frame, eye):

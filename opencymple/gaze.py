@@ -296,7 +296,8 @@ class GazeSolver:
     """Mirrors sub_1800c0950 + sub_1800ba5f0 + filters 0-2 (sub_1800bc250) + sub_1800bcb00."""
 
     def __init__(self, meshes, mesh_valid=(True, True), feature_mode=(2, 2),
-                 ranges=None, eye_gaze_filter=0.8, amplitude=1.0, squint_comp=0.0, precise=True):
+                 ranges=None, eye_gaze_filter=0.8, amplitude=1.0, squint_comp=0.0,
+                 squint_comp_mode="offset", precise=True):
         self.meshes, self.mesh_valid, self.mode = meshes, mesh_valid, feature_mode
         # Precise mode off: sub_1800c7590 -> sub_1800c6940, which ends in mode 0 for these landmarks
         self.precise = precise
@@ -304,14 +305,16 @@ class GazeSolver:
         # legacy (min, mid, max) per eye for yaw and pitch; used only when the mesh fails
         self.ranges = ranges or {e: {"yaw": (-1.0, 0.0, 1.0), "pitch": (-1.0, 0.0, 1.0)} for e in (0, 1)}
         self.prev = [0.0, 0.0, 0.0, 0.0]          # pitchL, pitchR, yawL, yawR  (this+0x584)
+        self.filtered = (0.0, 0.0, 0.0)
         self.filters = [OneEuro() for _ in range(3)]
-        self.configure(eye_gaze_filter, amplitude, squint_comp)
+        self.configure(eye_gaze_filter, amplitude, squint_comp, squint_comp_mode)
 
-    def configure(self, eye_gaze_filter, amplitude, squint_comp):
+    def configure(self, eye_gaze_filter, amplitude, squint_comp, squint_comp_mode="offset"):
         for f in self.filters:
             f.set_params(*gaze_filter_params(eye_gaze_filter))
         self.amplitude = clamp(amplitude, 0.5, 1.0)
         self.squint_comp = clamp(squint_comp, 0.0, 1.0)
+        self.squint_comp_mode = squint_comp_mode if squint_comp_mode in ("offset", "eyelids") else "offset"
 
     def eye_gaze(self, eye, lm, widen=0.0):
         lm = blend_reference(lm, widen)
@@ -325,15 +328,17 @@ class GazeSolver:
         return out                                  # (yaw, pitch)
 
     def step(self, lm_left=None, lm_right=None, widen=(0.0, 0.0), lid_close=(0.0, 0.0),
-             squint=(0.0, 0.0), now=None):
+             squint=(0.0, 0.0), pupil_found=(True, True), now=None):
         """lid_close: max(filtered, raw) lid-close per eye; widen: neutral-rescaled ch0;
-        squint: raw squint per eye (only used with squint_comp > 0)."""
+        squint: raw squint per eye (only used with squint_comp > 0 in offset mode);
+        pupil_found: per-eye flag (used in eyelids mode when pupil disappears)."""
         present = (lm_left is not None, lm_right is not None)
         self.features = [None, None]
         g = list(self.prev)                         # pitchL, pitchR, yawL, yawR
         valid = [False, False]
+        eyelid_mode = self.squint_comp_mode == "eyelids"
         for eye, lm in ((0, lm_left), (1, lm_right)):
-            if lm is None or lid_close[eye] >= 0.95:
+            if lm is None or lid_close[eye] >= 0.95 or (eyelid_mode and not pupil_found[eye]):
                 continue
             r = self.eye_gaze(eye, lm, widen[eye])
             if r is not None:
@@ -348,6 +353,13 @@ class GazeSolver:
             g[1], g[3] = g[0], g[2]
         elif present[1] and not present[0]:
             g[0], g[2] = g[1], g[3]
+        if eyelid_mode:
+            if valid[0] and not valid[1]:
+                g[1], g[3] = g[0], g[2]
+            elif valid[1] and not valid[0]:
+                g[0], g[2] = g[1], g[3]
+            elif not valid[0] and not valid[1]:
+                g[0], g[1], g[2], g[3] = 0.0, 0.0, 0.0, 0.0
         wl = lead_weight(-g[2]) if valid[0] else 0.0
         wr = lead_weight(g[3]) if valid[1] else 0.0
         if wl > 0.0 or wr > 0.0:                    # temporal-side eye leads, the other follows
@@ -357,7 +369,7 @@ class GazeSolver:
             elif wr > wl or (eq and wr > 0 and abs(g[3]) > abs(g[2])):
                 g[2], g[0] = lerp(g[2], g[3], wr), lerp(g[0], g[1], wr)
         self.prev = list(g)
-        k = self.squint_comp
+        k = 0.0 if eyelid_mode else self.squint_comp
         pitch = 0.5 * ((g[0] - clamp(squint[0], 0, 1) * k) + (g[1] - clamp(squint[1], 0, 1) * k))
         yl, yr = g[2], g[3]
         if yr > yl:                                 # divergence is removed

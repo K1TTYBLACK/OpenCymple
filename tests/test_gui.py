@@ -244,15 +244,15 @@ def test_window_decks_previews_and_log_export(runtime, tmp_path, monkeypatch):
     win = MainWindow(runtime, argparse.Namespace(no_osc=True, osc_listen=0), S.load_options())
     try:
         _pump(app, 1.0)
-        # upper deck: the pages in order, Output among them; lower deck: Logs and Settings
+        # upper deck: the pages in order, VRChat among them; lower deck: Logs and Settings
         assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
-            "Values", "Eyes", "Mouth", "Amplitudes", "Output", "Logs", "Settings"]
+            "Quick", "Eyelids", "Gaze", "Mouth", "Amplitudes", "VRChat", "Logs", "Settings"]
         navs = [b.text() for b in win.findChildren(QToolButton, "nav") if not b.isHidden()]
-        assert navs == ["Values", "Eyes", "Mouth", "Amplitudes", "Output", "Logs", "Settings"]
+        assert navs == ["Quick", "Eyelids", "Gaze", "Mouth", "Amplitudes", "VRChat", "Logs", "Settings"]
         # eyes show the model input only, the mouth the camera feed only
         assert win.eye_panels[0].raw.isHidden() and not win.eye_panels[0].crop.isHidden()
         assert win.mouth_panel.crop.isHidden() and not win.mouth_panel.raw.isHidden()
-        # narrow window: the previews become a tab in front of Output
+        # narrow window: the previews become a tab in front of VRChat
         win._place_previews(True)
         assert win.tabs.indexOf(win.previews_area) == win.tabs.indexOf(win.output_page) - 1
         win._place_previews(False)
@@ -275,5 +275,65 @@ def test_window_decks_previews_and_log_export(runtime, tmp_path, monkeypatch):
             assert "hello from the window test" in out.read_text(encoding="utf-8")
         finally:
             logging.getLogger().removeHandler(logs.BUFFER)
+    finally:
+        win.close()
+
+
+def test_new_controls_and_recenter_overlay(runtime, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from opencymple.ui import xr_overlay as X
+    from opencymple.ui.app import MainWindow
+    app = QApplication.instance() or QApplication([])
+    rt = runtime
+    win = MainWindow(rt, argparse.Namespace(no_osc=True, osc_listen=0), S.load_options())
+    try:
+        _pump(app, 1.5)
+        # live-test-1 has dark headset-off frames -> Pupils not found notice is shown on eye crops
+        assert win.eye_panels[0].crop.notice == "Pupils not found"
+
+        # Exclusive squint compensation mode selector hides the offset slider in eyelids mode
+        idx_eyelids = win.squint_mode.findData("eyelids")
+        win.squint_mode.setCurrentIndex(idx_eyelids)
+        assert rt.calib.eye_squint_comp_mode == "eyelids"
+        assert win.eye_sliders["eye_squint_gaze_compensation"].isHidden()
+        rt.flush()
+        assert C.read_ini(rt.ini)["OSC"]["eyeSquintCompensationMode"] == "eyelids"
+        win.squint_mode.setCurrentIndex(win.squint_mode.findData("offset"))
+        assert not win.eye_sliders["eye_squint_gaze_compensation"].isHidden()
+
+        # Fake Eye_Pupil toggle activates Eye_Pupil bars in Values and writes non-zero values
+        assert "Eye_Pupil_Left" in win.bars.inactive
+        win.fake_pupil_toggle.setChecked(True)
+        assert "Eye_Pupil_Left" not in win.bars.inactive
+        assert rt.pipeline.face.fake_pupil and S.load_options()["fake_pupil"]["enabled"]
+        _pump(app, 0.2)
+        assert rt.pipeline.snapshot()["gaze"]["Eye_Pupil_Left"] > 0.0
+
+        # Individual eye/mouth tracking toggles
+        win.eye_tracking_toggle.setChecked(False)
+        assert not win.recenter_button.isEnabled()
+        _pump(app, 0.35)
+        assert not rt.pipeline.eye_enabled and win.eye_panels[0].stats.text() == "eye tracking disabled"
+        assert rt.pipeline.snapshot()["gaze"] is not None and rt.pipeline.snapshot()["mouth_fields"] is not None
+        win.mouth_tracking_toggle.setChecked(False)
+        _pump(app, 0.35)
+        assert not rt.pipeline.mouth_enabled and win.mouth_panel.stats.text() == "mouth tracking disabled"
+        assert rt.pipeline.snapshot()["mouth_fields"] is not None
+        win.eye_tracking_toggle.setChecked(True)
+        win.mouth_tracking_toggle.setChecked(True)
+        assert win.recenter_button.isEnabled()
+
+        # Native Face Tracking toggle updates runtime and saves options
+        assert not win.native_ft_toggle.isChecked() and not rt.native_face_tracking
+        win.native_ft_toggle.setChecked(True)
+        assert rt.native_face_tracking and S.load_options()["native_face_tracking"] is True
+        win.native_ft_toggle.setChecked(False)
+        assert not rt.native_face_tracking and S.load_options()["native_face_tracking"] is False
+
+        # Recenter button spawns OpenXR recenter overlay mode
+        started = []
+        monkeypatch.setattr(win.headset, "start", lambda mode="precise": started.append(mode) or None)
+        win.recenter_button.click()
+        assert started == ["recenter"]
     finally:
         win.close()

@@ -19,3 +19,11 @@ def test_single_message_is_sent_bare_and_bundles_respect_limit():
     assert all(d.startswith(BUNDLE_HEAD) for d in out[:-1])
     decoded = [a for d in out for a in parse(d)]
     assert [a for a, _ in decoded] == ["/avatar/parameters/v2/Param%03d" % i for i in range(200)]
+
+
+def test_blob_encoding_and_padding():
+    for payload in (b"", b"abcd", b"abcde", bytes(range(102))):
+        m = message("/tracking/face/v1", payload)
+        assert len(m) % 4 == 0
+        assert parse(m) == [("/tracking/face/v1", [payload])]
+    assert len(message("/tracking/face/v1", b"abcd")) == 20 + 4 + 4 + 4     # 4-byte blob adds 0 padding bytes

@@ -17,7 +17,7 @@ def _string(s):
 
 
 def message(address, *args):
-    """Encode one message. bool -> T/F, int -> i (int32), str -> s, float -> f (float32 BE)."""
+    """Encode one message. bool -> T/F, int -> i (int32), str -> s, bytes -> b (blob), float -> f (float32 BE)."""
     tags, data = ",", b""
     for a in args:
         if isinstance(a, bool):
@@ -28,6 +28,10 @@ def message(address, *args):
         elif isinstance(a, str):
             tags += "s"
             data += _string(a)
+        elif isinstance(a, (bytes, bytearray, memoryview)):
+            raw = bytes(a)
+            tags += "b"
+            data += struct.pack(">i", len(raw)) + raw + b"\x00" * (-len(raw) % 4)
         else:
             tags += "f"
             data += struct.pack(">f", float(a))
@@ -80,6 +84,11 @@ def parse(datagram):
         elif t == "s":
             text, i = read_str(i)
             args.append(text)
+        elif t == "b":
+            (n,) = struct.unpack_from(">i", datagram, i)
+            i += 4
+            args.append(datagram[i:i + n])
+            i += n + (-n % 4)
         else:
             raise ValueError("unsupported OSC type tag %r" % t)
     return [(addr, args)]

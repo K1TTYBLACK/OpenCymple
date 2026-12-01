@@ -30,6 +30,7 @@ MOUTH_AMP_NAMES = ("NoseSneer", "CheekSquint", "CheekPuff", "CheekSuck", "JawShi
 AMP_KEYS = tuple("Amp_%sAmp" % n for n in MOUTH_AMP_NAMES) + EYE_AMP_KEYS
 AMP_FALLBACK = {"Amp_BrowDown": "Amp_BrowPinch", "Amp_BrowInRaise": "Amp_EyeWide",   # sub_18002c910
                 "Amp_BrowPinch": "Amp_BrowDown"}
+SQUINT_COMP_MODES = ("offset", "eyelids")
 # Calibration / MouthCalibration attribute -> INI key, for the settings the UI changes
 OSC_SETTING_KEYS = {"eye_expression_filter": "eyeExpressionFilter", "eye_gaze_filter": "eyeGazeFilter",
                     "eye_blink_close_amplitude": "eyeBlinkCloseAmplitude", "eye_gaze_amplitude": "eyeGazeAmplitude",
@@ -81,6 +82,7 @@ class Calibration:
     eye_expression_filter: float = 0.1
     eye_gaze_amplitude: float = 1.0
     eye_squint_gaze_compensation: float = 0.0
+    eye_squint_comp_mode: str = "offset"
     eye_blink_close_amplitude: float = 0.2
     eye_gaze_sync_rate: float = 0.0
     overlay_geometry: tuple = (0.0, 1.0)                # calibration overlay (y offset m, ring scale)
@@ -170,6 +172,8 @@ def load(path):
     cal.eye_expression_filter = _f(osc, "eyeExpressionFilter", 0.1)
     cal.eye_gaze_amplitude = _f(osc, "eyeGazeAmplitude", 1.0)
     cal.eye_squint_gaze_compensation = _f(osc, "eyeSquintGazeCompensation", 0.0)
+    mode = osc.get("eyeSquintCompensationMode", "offset").strip().lower()
+    cal.eye_squint_comp_mode = mode if mode in SQUINT_COMP_MODES else "offset"
     cal.eye_blink_close_amplitude = _f(osc, "eyeBlinkCloseAmplitude", 0.2)
     cal.eye_gaze_sync_rate = _f(osc, "eyeGazeSyncRate", 0.0)
     m = ini.get("Cymple_Mouth", {})

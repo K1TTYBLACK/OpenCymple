@@ -537,6 +537,24 @@ def _deg(a):
     return math.degrees(math.atan(a))
 
 
+def _u8(v):
+    return min(255, max(0, round(float(v) * 255.0)))
+
+
+def native_face_blob(u):
+    """102-byte Unified Expressions payload for VRChat's /tracking/face/v1 OSC endpoint."""
+    (lx, ly), (rx, ry) = u.gaze
+    head = (
+        max(0.0, rx), max(0.0, -rx), max(0.0, ry), max(0.0, -ry),
+        max(0.0, -lx), max(0.0, lx), max(0.0, ly), max(0.0, -ly),
+        1.0 - u.openness[1], 1.0 - u.openness[0],
+        u.pupil[1], u.pupil[0],
+        0.0, 0.0,
+    )
+    vals = head + tuple(u.s(name) for name in UNIFIED_EXPRESSIONS)
+    return bytes(_u8(v) for v in vals)
+
+
 NATIVE = (
     Native("/tracking/eye/LeftRightPitchYaw", "gaze", lambda u: (
         -_deg(u.gaze[0][1]), _deg(u.gaze[0][0]), -_deg(u.gaze[1][1]), _deg(u.gaze[1][0]))),
@@ -592,16 +610,24 @@ class Binding:
         v = self.fn(u)
         if self.type is bool:
             return bool(v)
+        if self.type is bytes:
+            return bytes(v)
         if self.type is tuple:
             return tuple(f32(x) for x in v)
         return f32(v)
 
 
-def resolve(avatar_params, full_face_tracking=False, catalog=CATALOG, native=NATIVE):
+NATIVE_FACE = Binding("/tracking/face/v1", bytes, native_face_blob)
+
+
+def resolve(avatar_params, full_face_tracking=False, catalog=CATALOG, native=NATIVE, native_face=False):
     """Bindings for an avatar's parameters [(address, type)], type in {bool, int, float}.
     avatar_params None = no avatar information: every float parameter goes to its default
     address (VRCFT's force-relevant mode, minus its bool variants, which would fight the floats
-    on the same address) and VRChat's native eye endpoints are used."""
+    on the same address) and VRChat's native eye endpoints are used.
+    When native_face is True, returns the single /tracking/face/v1 blob binding."""
+    if native_face:
+        return [NATIVE_FACE]
     out = []
     if avatar_params is None:
         out = [Binding(PREFIX + q.name, float, q.fn) for q in catalog if isinstance(q, Param) and q.type is float]

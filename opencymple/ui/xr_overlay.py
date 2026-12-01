@@ -71,7 +71,7 @@ def dot_pixel(i, size=MAIN_PX):
     return size / 2 + int(G.RING_PX * tx) * k, size / 2 - int(G.RING_PX * ty) * k
 
 
-def paint_main(current=None, captured=(), adjusting=False):
+def paint_main(current=None, captured=(), adjusting=False, recenter=False):
     img = _image(MAIN_PX, MAIN_PX)
     p = QPainter(img)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -79,12 +79,17 @@ def paint_main(current=None, captured=(), adjusting=False):
     r = G.RING_PX * MAIN_PX / G.TEXTURE_PX
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor(8, 9, 12, 150))
-    p.drawEllipse(c, r + 52, r + 52)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(QColor(255, 255, 255, 70 if adjusting else 40), 3))
-    p.drawEllipse(c, r, r)
-    p.drawEllipse(c, 0.45 * r, 0.45 * r)
-    for i in range(len(MESH_TARGETS)):
+    if recenter:
+        p.drawEllipse(c, 72, 72)
+        indices = (0,)
+    else:
+        p.drawEllipse(c, r + 52, r + 52)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, 70 if adjusting else 40), 3))
+        p.drawEllipse(c, r, r)
+        p.drawEllipse(c, 0.45 * r, 0.45 * r)
+        indices = range(len(MESH_TARGETS))
+    for i in indices:
         pt = QPointF(*dot_pixel(i))
         color = (DOT_IDLE if adjusting else DOT_CURRENT if i == current else
                  DOT_DONE if i in captured else DOT_PENDING)
@@ -403,10 +408,16 @@ class HeadsetLauncher:
     def running(self):
         return self.current is not None and self.current.running
 
-    def start(self):
+    @property
+    def mode(self):
+        return self.current.mode if self.running else None
+
+    def start(self, mode="precise"):
         """None when started (or already running), else why not."""
         if self.running:
             return None
+        if hasattr(self.rt, "pipeline") and not self.rt.pipeline.eye_enabled:
+            return "eye tracking is disabled"
         if self.rt.calibrator.coarse is not None:
             return "the coarse calibration is running"
         if self.rt.calibrator.mesh is not None:
@@ -414,9 +425,9 @@ class HeadsetLauncher:
         why = available()
         if why:
             return "headset calibration unavailable: %s" % why
-        if not self.rt.calib.precise_gaze:
+        if mode == "precise" and not self.rt.calib.precise_gaze:
             self.rt.set_precise(True)                # the 13 points belong to precise mode
-        self.current = HeadsetCalibration(self.rt)
+        self.current = HeadsetCalibration(self.rt, mode=mode)
         self.current.start()
         return None
 
@@ -437,13 +448,17 @@ class HeadsetLauncher:
 class HeadsetCalibration:
     """Runs the overlay in its own thread. `status` describes the current step for the window."""
 
-    def __init__(self, runtime):
+    def __init__(self, runtime, mode="precise"):
         self.rt = runtime
+        self.mode = mode
         y, s = runtime.calib.overlay_geometry
+        self._initial_y = y
         self.geometry = G.OverlayGeometry(y, s)
-        self.state = ADJUST
-        self.status = "starting the headset overlay"
-        self.message, self.message_color = "", TEXT_DIM
+        self.state = CAPTURE if mode == "recenter" else ADJUST
+        self.status = ("headset overlay: look at the center dot and pull the trigger" if mode == "recenter"
+                       else "starting the headset overlay")
+        self.message = "Look at the yellow dot, then pull the trigger" if mode == "recenter" else ""
+        self.message_color = TEXT_DIM
         self.error = None
         self.saved = None
         self.ready = (False, False)
@@ -451,6 +466,8 @@ class HeadsetCalibration:
         self._stop = threading.Event()
         self._thread = None
         self._prep = None
+        self._recenter_result = None
+        self._recenter_hand = 1
         self._trigger = [False, False]
         self._back = False
         self.main_dirty = self.text_dirty = True
@@ -476,10 +493,11 @@ class HeadsetCalibration:
         x = None
         try:
             x = XrOverlay()
-            self.status = "headset overlay open: step 1, place the dots"
+            self.status = ("headset overlay open: look at the center dot and pull the trigger"
+                           if self.mode == "recenter" else "headset overlay open: step 1, place the dots")
             self._loop(x)
             if self.state != DONE:
-                self.status = "headset calibration closed"
+                self.status = "headset recentering closed" if self.mode == "recenter" else "headset calibration closed"
         except Exception as e:                   # noqa: BLE001
             log.exception("headset calibration failed")
             self.error = str(e) or type(e).__name__
@@ -487,7 +505,7 @@ class HeadsetCalibration:
         finally:
             if self._prep is not None:
                 self._prep.join()
-            if self.state in (PREPARING, CAPTURE):
+            if self.mode == "precise" and self.state in (PREPARING, CAPTURE):
                 self.rt.cancel_mesh()
             if x is not None:
                 x.close()
@@ -521,7 +539,7 @@ class HeadsetCalibration:
                     ready, ready_at = self.rt.eye_readiness(), now
                     if ready != self.ready:
                         self.ready, self.text_dirty = ready, True
-                self._prepared()
+                self._prepared(x, now)
                 self.handle_input(x, x.read_input() if x.focused else None, dt, now)
                 if self.main_dirty:
                     main.upload(self.paint_main())
@@ -552,6 +570,18 @@ class HeadsetCalibration:
             return
         size, height, _trig, _back = inp
         pressed, back = self._edges(inp)
+        if self.mode == "recenter":
+            if self.state == CAPTURE:
+                if self.geometry.adjust_height(height, dt):
+                    self.text_dirty = True
+                hand = 1 if pressed[1] else 0 if pressed[0] else None
+                if hand is not None:
+                    self._start_recenter(hand)
+                elif back:
+                    self._stop.set()
+            elif back:
+                self._stop.set()
+            return
         if self.state == ADJUST:
             g = self.geometry
             if g.adjust_coverage(size, dt) | g.adjust_height(height, dt):
@@ -573,10 +603,29 @@ class HeadsetCalibration:
     def _set_state(self, state, message, color):
         self.state, self.message, self.message_color = state, message, color
         self.main_dirty = self.text_dirty = True
-        self.status = {ADJUST: "headset overlay: step 1, place the dots",
-                       PREPARING: "headset overlay: finding the eyes",
-                       CAPTURE: "headset overlay: step 2, capturing the dots",
-                       DONE: "headset calibration: %s" % message}[state]
+        if self.mode == "recenter":
+            self.status = {PREPARING: "headset overlay: recentering eyes",
+                           CAPTURE: "headset overlay: look at the center dot and pull the trigger",
+                           DONE: "headset recentering: %s" % message}[state]
+        else:
+            self.status = {ADJUST: "headset overlay: step 1, place the dots",
+                           PREPARING: "headset overlay: finding the eyes",
+                           CAPTURE: "headset overlay: step 2, capturing the dots",
+                           DONE: "headset calibration: %s" % message}[state]
+
+    def _start_recenter(self, hand):
+        self._recenter_hand = hand
+        self._recenter_result = None
+        self._set_state(PREPARING, "Centering eyes...", TEXT_DIM)
+
+        def work():
+            try:
+                self._recenter_result = self.rt.recenter(wait=True)
+            except Exception as e:               # noqa: BLE001
+                log.exception("headset recentering failed")
+                self._recenter_result = {0: str(e), 1: str(e)}
+        self._prep = threading.Thread(target=work, name="xr-recenter", daemon=True)
+        self._prep.start()
 
     def _accept(self, x):
         y, s = self.geometry.y, self.geometry.scale
@@ -592,9 +641,25 @@ class HeadsetCalibration:
         self._prep = threading.Thread(target=prep, name="xr-calibration-prep", daemon=True)
         self._prep.start()
 
-    def _prepared(self):
+    def _prepared(self, x=None, now=None):
         if self.state == PREPARING and self._prep is not None and not self._prep.is_alive():
             self._prep = None
+            if self.mode == "recenter":
+                rep = self._recenter_result or {}
+                ok_eyes = [name for e, name in enumerate(("left", "right")) if isinstance(rep.get(e), dict)]
+                if ok_eyes:
+                    if x is not None:
+                        x.pulse(self._recenter_hand, 0.5, 0.04)
+                    if abs(self.geometry.y - self._initial_y) >= G.CHANGE_EPS:
+                        self.rt.set_overlay_geometry(self.geometry.y, self.geometry.scale)
+                    self._set_state(DONE, "saved for " + " and ".join(ok_eyes), TEXT_GOOD)
+                    self.done_at = (time.monotonic() if now is None else now) + DONE_CLOSE_S
+                else:
+                    if x is not None:
+                        x.pulse(self._recenter_hand, 0.9, 0.15)
+                    why = "; ".join("%s: %s" % (("left", "right")[e], rep.get(e, "no eye")) for e in (0, 1))
+                    self._set_state(CAPTURE, "Could not recenter (%s)" % why, TEXT_BAD)
+                return
             if self.rt.calibrator.mesh is None:
                 self._set_state(ADJUST, "Could not start the capture", TEXT_BAD)
             else:
@@ -623,10 +688,14 @@ class HeadsetCalibration:
 
     # ---- drawing --------------------------------------------------------------------------
     def current_point(self):
+        if self.mode == "recenter":
+            return 0 if self.state == CAPTURE else None
         m = self.rt.calibrator.mesh
         return m.step if self.state == CAPTURE and m is not None and m.step < len(MESH_TARGETS) else None
 
     def paint_main(self):
+        if self.mode == "recenter":
+            return paint_main(self.current_point(), recenter=True)
         m = self.rt.calibrator.mesh
         captured = set()
         if m is not None:
@@ -637,6 +706,14 @@ class HeadsetCalibration:
         g = self.geometry
         eyes = "Left eye %s    Right eye %s" % tuple("tracked" if r else "not tracked" for r in self.ready)
         eye_color = TEXT_GOOD if all(self.ready) else TEXT_BAD
+        if self.mode == "recenter":
+            if self.state == PREPARING:
+                return [("Recenter eyes", TEXT, 46), (self.message, TEXT_DIM, 30)]
+            if self.state == DONE:
+                return [("Recenter %s" % self.message, self.message_color, 44), ("Closing...", TEXT_DIM, 28)]
+            return [("Recenter eyes", TEXT, 46),
+                    (self.message or "Look at the yellow dot, then pull the trigger", self.message_color, 28),
+                    (eyes, eye_color, 26), ("Right stick: height   B: close", TEXT_DIM, 24)]
         if self.state == ADJUST:
             return [("Gaze calibration, step 1 of 2", TEXT, 46),
                     ("Left stick: size   Right stick: height   Right trigger: start", TEXT, 30),
@@ -664,7 +741,7 @@ class HeadsetCalibration:
             s = width * 0.0625 * pulse
             quads.append(x.quad(glow, px, py, pz + 0.005, s, s))
         r = G.ring_radius(g.scale)
-        tw = G.clamp(0.585 * r, 0.5, 0.9) if self.state == CAPTURE else 1.0
-        ty = g.y - 0.225 * r if self.state == CAPTURE and k == 0 else g.y
+        tw = G.clamp(0.585 * r, 0.5, 0.9) if (self.state == CAPTURE or self.mode == "recenter") else 1.0
+        ty = g.y - 0.225 * r if (self.mode == "recenter" or (self.state == CAPTURE and k == 0)) else g.y
         quads.append(x.quad(text, 0.0, ty, -G.DISTANCE_M + 0.01, tw, tw * TEXT_H / TEXT_W))
         return quads

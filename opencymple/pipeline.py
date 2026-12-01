@@ -46,6 +46,10 @@ class Mailbox:
             frame, self.frame = self.frame, None
             return frame
 
+    def clear(self):
+        with self.cond:
+            self.frame = None
+
 
 class Worker(threading.Thread):
     def __init__(self, name, process, publish):
@@ -108,6 +112,9 @@ class Pipeline:
         self.face = EyeCore(calib)
         self.mouth_core = MouthCore(calib)
         self.afk = AfkDetector()
+        self.eye_enabled = True
+        self.mouth_enabled = True
+        self._disabled_dirty = False
         self.outputs = []                    # objects with update(fields, now), run on the packet timer
         self.ticker = None
         self.workers = {}
@@ -134,7 +141,16 @@ class Pipeline:
                         P.STREAM_KIND.get(frame.stream, "unknown"))
         return w
 
+    def _stream_enabled(self, stream):
+        if stream in P.EYE_STREAMS:
+            return self.eye_enabled
+        if stream == P.MOUTH_V1_STREAM:
+            return self.mouth_enabled
+        return True
+
     def on_frame(self, frame):
+        if not self._stream_enabled(frame.stream):
+            return
         w = self._worker_for(frame)
         if w is not None:
             w.mailbox.put(frame)
@@ -142,6 +158,8 @@ class Pipeline:
     def process_sync(self, frame):
         """Deterministic mode: run this frame now, on the caller's thread, with its own
         timestamp driving every filter (used for replays compared against the oracle)."""
+        if not self._stream_enabled(frame.stream):
+            return
         w = self._worker_for(frame)
         if w is not None:
             w.handle(frame)
@@ -149,12 +167,16 @@ class Pipeline:
     # ---- results -------------------------------------------------------------------------
     def _publish_eye(self, obs):
         with self.lock:
+            if not self.eye_enabled:
+                return
             self.eyes[obs.eye] = obs
             self.afk.on_eye(obs)
-            self.face.on_landmarks(obs.eye, obs.landmarks, obs.expression, obs.t)
+            self.face.on_landmarks(obs.eye, obs.landmarks, obs.expression, obs.t, pupil_found=obs.pupil_found)
 
     def _publish_mouth(self, obs):
         with self.lock:
+            if not self.mouth_enabled:
+                return
             self.mouth = obs
             self.mouth_core.on_values(obs.values)
 
@@ -163,21 +185,32 @@ class Pipeline:
         fields when an eye was seen recently and the mouth fields once mouth data arrived, or None.
         While AFK detection says the headset is off, every field at its default (0)."""
         with self.lock:
-            eye = self.face.build(now)               # the filters keep running, so values are fresh on return
-            mouth = self.mouth_core.build(now)
-            if self.afk.update(now):
+            eye = self.face.build(now) if self.eye_enabled else None
+            mouth = self.mouth_core.build(now) if self.mouth_enabled else None
+            if self.eye_enabled and self.afk.update(now):
                 packet = dict.fromkeys(FIELDS, 0.0)
-                self.eye_fields, self.mouth_fields = dict.fromkeys(FIELDS[:20], 0.0), dict.fromkeys(FIELDS[20:], 0.0)
+                self.eye_fields = dict.fromkeys(FIELDS[:20], 0.0)
+                self.mouth_fields = dict.fromkeys(FIELDS[20:], 0.0) if self.mouth_enabled else None
                 return packet
-            if eye is None and mouth is None:
+            dirty = self._disabled_dirty
+            self._disabled_dirty = False
+            frozen_eye = not self.eye_enabled and self.eye_fields is not None
+            frozen_mouth = not self.mouth_enabled and self.mouth_fields is not None
+            if eye is None and mouth is None and not frozen_eye and not frozen_mouth:
+                if dirty or (not self.eye_enabled and not self.mouth_enabled):
+                    return {}
                 return None
             packet = {}
             if eye is not None:
                 self.eye_fields = dict(zip(FIELDS[:20], eye))
                 packet.update(self.eye_fields)
+            elif frozen_eye:
+                packet.update(self.eye_fields)
             if mouth is not None:
                 self.mouth_fields = mouth
                 packet.update(mouth)
+            elif frozen_mouth:
+                packet.update(self.mouth_fields)
             return packet
 
     def _tick(self):
@@ -204,6 +237,38 @@ class Pipeline:
         with self.lock:
             self.face.configure()
             self.mouth_core.configure()
+
+    def set_eye_enabled(self, on):
+        on = bool(on)
+        with self.lock:
+            if on == self.eye_enabled:
+                return
+            self.eye_enabled = on
+            if not on:
+                for s in P.EYE_STREAMS:
+                    if s in self.workers:
+                        self.workers[s].mailbox.clear()
+                self.eyes = [None, None]
+                self.face.reset()
+                self.afk.reset()
+                self._disabled_dirty = True
+
+    def set_mouth_enabled(self, on):
+        on = bool(on)
+        with self.lock:
+            if on == self.mouth_enabled:
+                return
+            self.mouth_enabled = on
+            if not on:
+                if P.MOUTH_V1_STREAM in self.workers:
+                    self.workers[P.MOUTH_V1_STREAM].mailbox.clear()
+                self.mouth = None
+                self.mouth_core.reset()
+                self._disabled_dirty = True
+
+    def set_fake_pupil(self, on):
+        with self.lock:
+            self.face.fake_pupil = bool(on)
 
     def set_eye_roi(self, eye, quad):
         self.calib.eyes[eye].roi_quad = quad
