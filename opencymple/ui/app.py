@@ -859,6 +859,8 @@ class MainWindow(QMainWindow):
         self.rt.set_tracking_enabled(eyes=on)
         self.opts.setdefault("tracking", {})["eyes"] = on
         S.save_options(self.opts)
+        if self.shell is not None:
+            self.shell.sound.play("done" if on else "error")
         self._sync_calibration_buttons()
 
     def _mouth_tracking_toggled(self, on):
@@ -866,6 +868,8 @@ class MainWindow(QMainWindow):
         self.rt.set_tracking_enabled(mouth=on)
         self.opts.setdefault("tracking", {})["mouth"] = on
         S.save_options(self.opts)
+        if self.shell is not None:
+            self.shell.sound.play("done" if on else "error")
 
     def sync_tracking_toggles(self):
         """Reflect external tracking changes (e.g. CLI commands) without re-firing toggle signals."""

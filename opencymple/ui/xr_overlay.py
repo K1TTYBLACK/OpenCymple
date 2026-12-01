@@ -32,6 +32,7 @@ MAIN_PX = 1024                                   # Cymple's 896 px layout, drawn
 TEXT_W, TEXT_H = 1024, 288
 GLOW_PX = 128
 TRIGGER_ON, TRIGGER_OFF = 0.7, 0.3
+INPUT_GRACE_S = 1.0
 DONE_CLOSE_S = 3.0
 TEXT_HZ = 15.0
 GL_RGBA8, GL_SRGB8_ALPHA8 = 0x8058, 0x8C43
@@ -414,9 +415,9 @@ class HeadsetLauncher:
         return self.current.mode if self.running else None
 
     def start(self, mode="precise"):
-        """None when started (or already running), else why not."""
+        """None when started (or already running in `mode`), else why not."""
         if self.running:
-            return None
+            return None if self.mode == mode else "another headset overlay is already running"
         if hasattr(self.rt, "pipeline") and not self.rt.pipeline.eye_enabled:
             return "eye tracking is disabled"
         if self.rt.calibrator.coarse is not None:
@@ -449,12 +450,15 @@ class HeadsetLauncher:
 class HeadsetCalibration:
     """Runs the overlay in its own thread. `status` describes the current step for the window."""
 
-    def __init__(self, runtime, mode="precise", sound=None):
+    def __init__(self, runtime, mode="precise", sound=None, input_grace_s=INPUT_GRACE_S):
         self.rt = runtime
         self.mode = mode
         self.sound = sound if sound is not None else SoundEffects()
-        y, s = (0.0, 1.0) if mode == "recenter" else runtime.calib.overlay_geometry
+        y, s = runtime.calib.overlay_geometry
+        self._initial_y = y
         self.geometry = G.OverlayGeometry(y, s)
+        self.input_grace_s = float(input_grace_s)
+        self._input_ready_at = None
         self.state = CAPTURE if mode == "recenter" else ADJUST
         self.status = ("headset overlay: look at the center dot and pull the trigger" if mode == "recenter"
                        else "starting the headset overlay")
@@ -532,11 +536,13 @@ class HeadsetCalibration:
             dt, last = now - last, now
             quads = []
             if fs.should_render and not closing:
-                if self.mode != "recenter" and now - views_at > 1.0:
+                if now - views_at > 1.0:
                     eyes = x.eye_views(fs.predicted_display_time)
                     if eyes:
                         self.geometry.set_eyes(eyes)
                         views_at = now
+                if x.focused and self._input_ready_at is None:
+                    self._input_ready_at = now + self.input_grace_s
                 if now - ready_at > 0.2:
                     ready, ready_at = self.rt.eye_readiness(), now
                     if ready != self.ready:
@@ -570,10 +576,16 @@ class HeadsetCalibration:
     def handle_input(self, x, inp, dt, now):
         if inp is None:
             return
+        if self._input_ready_at is None:
+            self._input_ready_at = now + self.input_grace_s
         size, height, _trig, _back = inp
         pressed, back = self._edges(inp)
+        if now < self._input_ready_at:
+            return
         if self.mode == "recenter":
             if self.state == CAPTURE:
+                if self.geometry.adjust_height(height, dt):
+                    self.text_dirty = True
                 hand = 1 if pressed[1] else 0 if pressed[0] else None
                 if hand is not None:
                     self._start_recenter(hand)
@@ -653,6 +665,8 @@ class HeadsetCalibration:
                     if x is not None:
                         x.pulse(self._recenter_hand, 0.5, 0.04)
                     self.sound.play("done")
+                    if abs(self.geometry.y - self._initial_y) >= G.CHANGE_EPS:
+                        self.rt.set_overlay_geometry(self.geometry.y, self.geometry.scale)
                     self._set_state(DONE, "saved for " + " and ".join(ok_eyes), TEXT_GOOD)
                     self.done_at = (time.monotonic() if now is None else now) + DONE_CLOSE_S
                 else:
@@ -721,7 +735,7 @@ class HeadsetCalibration:
                 return [("Recenter %s" % self.message, self.message_color, 44), ("Closing...", TEXT_DIM, 28)]
             return [("Recenter eyes", TEXT, 46),
                     (self.message or "Look at the yellow dot, then pull the trigger", self.message_color, 28),
-                    (eyes, eye_color, 26)]
+                    (eyes, eye_color, 26), ("Right stick: height   B: close", TEXT_DIM, 24)]
         if self.state == ADJUST:
             return [("Gaze calibration, step 1 of 2", TEXT, 46),
                     ("Left stick: size   Right stick: height   Right trigger: start", TEXT, 30),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds OpenCymple-<version>-x86_64.AppImage: a relocatable CPython (from uv) with the app and its dependencies
+# Builds OpenCymple-<os>-<arch>-v<version>.AppImage: a relocatable CPython (from uv) with the app and its dependencies
 # installed into an AppDir, packed with appimagetool. 
 # Needs: uv, appimagetool (APPIMAGETOOL=/path or on PATH). Run from anywhere.
 set -euo pipefail
@@ -7,8 +7,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="$ROOT/packaging/build"
 APPDIR="$BUILD/OpenCymple.AppDir"
 PYVER="${PYVER:-3.12}"
+OS="${OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
+ARCH="${ARCH:-$(uname -m)}"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/pyproject.toml" | head -1)"
-OUT="$ROOT/packaging/OpenCymple-$VERSION-x86_64.AppImage"
+OUT="$ROOT/packaging/OpenCymple-$OS-$ARCH-v$VERSION.AppImage"
 TOOL="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
 
 CYMPLE_MODELS="${CYMPLE_MODELS:-$ROOT/model}"
@@ -78,5 +80,5 @@ DESK
 
 [ -n "$TOOL" ] || { echo "AppDir ready: $APPDIR (appimagetool not found; set APPIMAGETOOL)"; exit 0; }
 cd "$BUILD"
-ARCH=x86_64 "$TOOL" --no-appstream "$APPDIR" "$OUT"
+ARCH="$ARCH" "$TOOL" --no-appstream "$APPDIR" "$OUT"
 echo "built $OUT"

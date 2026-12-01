@@ -89,8 +89,7 @@ def _print(reply):
 def _command(args):
     """A command for the running app, starting a headless one if needed."""
     req = _request(args)
-    timeout = 15.0 if args.command == "recenter" else 5.0
-    reply = instance.send(req, timeout=timeout)
+    reply = instance.send(req, timeout=5.0)
     if reply is not None:
         return _print(reply)
     if args.command in ("status", "quit"):
@@ -103,10 +102,7 @@ def _command(args):
     if not instance.spawn(extra):
         print("OpenCymple did not start; see %s" % os.path.join(instance.state_dir(), "opencymple.log"))
         return 1
-    if args.command == "recenter" and not instance.wait_tracking():
-        print("no eye is tracked yet: is the headset relay on?")
-        return 1
-    return _print(instance.send(req, timeout=timeout) or {"ok": False, "message": "OpenCymple went away"})
+    return _print(instance.send(req, timeout=5.0) or {"ok": False, "message": "OpenCymple went away"})
 
 
 def _ask_models():

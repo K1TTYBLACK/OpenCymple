@@ -97,7 +97,16 @@ def test_tracking_cli_and_shell_commands(dirs, monkeypatch, capsys):
     rt = Runtime(S.resolve_ini(), str(cfg))
     rt.start()
     args = argparse.Namespace(no_osc=True, osc_listen=0, headless=True)
-    shell = SH.Shell(rt, args, S.load_options())
+    class FakeSound:
+        def __init__(self):
+            self.played = []
+            self.closed = False
+        def play(self, name):
+            self.played.append(name)
+        def close(self):
+            self.closed = True
+    sfx = FakeSound()
+    shell = SH.Shell(rt, args, S.load_options(), sound=sfx)
     def run_cli(*argv):
         res = {}
         t = threading.Thread(target=lambda: res.update(rc=O.main(list(argv))))
@@ -134,9 +143,25 @@ def test_tracking_cli_and_shell_commands(dirs, monkeypatch, capsys):
         rc, out = run_cli("tracking", "eye", "enable")
         assert rc == 0 and shell.window.eye_tracking_toggle.isChecked()
         assert rt.pipeline.eye_enabled
+        assert sfx.played == ["error", "done", "error", "done", "error", "done"]
+
+        # `recenter` and `calibrate precise` CLI commands launch the headset overlay in the matching mode
+        started = []
+        monkeypatch.setattr(shell.headset, "start", lambda mode="precise": started.append(mode) and None)
+        rc, out = run_cli("recenter")
+        assert rc == 0 and "headset recentering started" in out
+        rc, out = run_cli("calibrate", "precise")
+        assert rc == 0 and "headset calibration started" in out
+        assert started == ["recenter", "precise"]
+
+        monkeypatch.setattr(shell.headset, "start", lambda mode="precise": "eye tracking is disabled")
+        rc, out = run_cli("recenter")
+        assert rc == 1 and "eye tracking is disabled" in out
+        assert sfx.played[-1] == "error"
     finally:
         if not shell.quitting:
             shell.quit()
+    assert sfx.closed
 
 
 # ---- the shell in this process -----------------------------------------------------------
@@ -186,8 +211,8 @@ def test_shell_commands(dirs, monkeypatch):
         assert st["ok"] and len(st["eyes"]) == 2 and any(st["eyes"]), st
         rep = _ask(app, {"cmd": "calibrate", "mode": "precise"})
         assert not rep["ok"] and "no headset in tests" in rep["message"]
-        rep = _ask(app, {"cmd": "recenter"}, timeout=15)       # ok unless the replay is mid-blink
-        assert rep["message"].startswith("recenter") and rep["ok"] == ("done" in rep["message"]), rep
+        rep = _ask(app, {"cmd": "recenter"})
+        assert not rep["ok"] and "no headset in tests" in rep["message"]
         rep = _ask(app, {"cmd": "calibrate", "mode": "coarse"})
         assert rep["ok"] and rt.calibrator.coarse is not None and not rt.calib.precise_gaze
         rt.stop_coarse()
@@ -209,16 +234,15 @@ def test_shell_commands(dirs, monkeypatch):
 
 @needs_install
 def test_command_starts_a_background_app(dirs):
-    """`opencymple recenter` with nothing running: a headless app starts, recenters and stays."""
+    """`opencymple tracking ...` with nothing running: a headless app starts, runs the command and stays."""
     pytest.importorskip("PySide6")
     py = [sys.executable, "-m", "opencymple.opencymple"]
     env = dict(os.environ)
     try:
-        r = subprocess.run(py + ["--no-osc", "--replay", CAPTURE, "--loop", "recenter"], env=env,
+        r = subprocess.run(py + ["--no-osc", "--replay", CAPTURE, "--loop", "tracking", "eye", "toggle"], env=env,
                            capture_output=True, text=True, timeout=90)
-        # the replayed eyes may be mid-blink: either way the background app answered the recenter
         assert "starting OpenCymple in the background" in r.stdout, r.stdout + r.stderr
-        assert r.stdout.splitlines()[-1].startswith("recenter:"), r.stdout + r.stderr
+        assert r.stdout.splitlines()[-1] == "eye tracking disabled", r.stdout + r.stderr
         r = subprocess.run(py + ["status"], env=env, capture_output=True, text=True, timeout=20)
         assert r.returncode == 0, r.stdout
     finally:

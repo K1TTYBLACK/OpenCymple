@@ -7,7 +7,6 @@ import logging
 import os
 import signal
 import sys
-import threading
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QIcon
@@ -18,6 +17,7 @@ from .. import instance
 from .. import settings as S
 from ..desktop import desktop_file_name, icon_path
 from ..runtime import Runtime
+from .sound import SoundEffects
 from .xr_overlay import HeadsetLauncher
 
 log = logging.getLogger(__name__)
@@ -31,10 +31,11 @@ def app_icon():
 class Shell(QObject):
     reply_ready = Signal(object, object)          # (socket, reply) from worker threads to the GUI thread
 
-    def __init__(self, rt, args, options):
+    def __init__(self, rt, args, options, sound=None):
         super().__init__()
         self.rt, self.args, self.opts = rt, args, options
         self.headset = HeadsetLauncher(rt)
+        self.sound = sound if sound is not None else SoundEffects()
         self.window = None
         self.quitting = False
         self._buffers = {}
@@ -100,11 +101,18 @@ class Shell(QObject):
             self.window = None
             win.deleteLater()
 
-    def precise_calibration(self):
-        why = self.headset.start()
+    def _start_headset(self, mode="precise"):
+        why = self.headset.start(mode)
         if why:
+            self.sound.play("error")
             self.tray.showMessage(APP_NAME, why, app_icon(), 6000)
         return why
+
+    def precise_calibration(self):
+        return self._start_headset("precise")
+
+    def recenter_overlay(self):
+        return self._start_headset("recenter")
 
     def quit(self):
         if self.quitting:
@@ -116,6 +124,7 @@ class Shell(QObject):
         self.server.close()
         self.tray.hide()
         self.rt.stop()
+        self.sound.close()
         QApplication.quit()
 
     # ---- commands from `opencymple <command>` ---------------------------------------------
@@ -167,15 +176,8 @@ class Shell(QObject):
             else:
                 reply({"ok": False, "message": "unknown calibration mode %r" % mode})
         elif cmd == "recenter":
-            def work():
-                try:
-                    rep = self.rt.recenter(wait=True)
-                    ok = isinstance(rep, dict) and any(isinstance(r, dict) for r in rep.values())
-                    reply({"ok": ok, "message": self.rt.calib_status})
-                except Exception as e:           # noqa: BLE001
-                    log.exception("recenter failed")
-                    reply({"ok": False, "message": "recenter failed: %s" % e})
-            threading.Thread(target=work, name="recenter", daemon=True).start()
+            why = self.recenter_overlay()
+            reply({"ok": why is None, "message": why or "headset recentering started"})
         elif cmd == "tracking":
             reply(self._handle_tracking(req))
         elif cmd == "quit":
@@ -211,10 +213,14 @@ class Shell(QObject):
         eyes_on = self.rt.pipeline.eye_enabled
         mouth_on = self.rt.pipeline.mouth_enabled
         if target == "eye":
+            self.sound.play("done" if eyes_on else "error")
             msg = "eye tracking %s" % ("enabled" if eyes_on else "disabled")
         elif target == "mouth":
+            self.sound.play("done" if mouth_on else "error")
             msg = "mouth tracking %s" % ("enabled" if mouth_on else "disabled")
         else:
+            cue = "done" if (eyes_on and mouth_on) else ("error" if not (eyes_on or mouth_on) else "capture")
+            self.sound.play(cue)
             msg = "tracking: eye %s, mouth %s" % (
                 "enabled" if eyes_on else "disabled", "enabled" if mouth_on else "disabled")
         return {"ok": True, "eye_enabled": eyes_on, "mouth_enabled": mouth_on, "message": msg}

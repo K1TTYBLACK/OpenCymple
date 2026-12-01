@@ -152,7 +152,7 @@ def press(h, x, inp_hand=1, stick=(0.0, 0.0), dt=0.011, now=0.0):
 def test_flow_adjust_capture_done(qt):
     from opencymple.ui import xr_overlay as X
     rt, x, sfx = FakeRuntime(), FakeXr(), FakeSound()
-    h = X.HeadsetCalibration(rt, sound=sfx)
+    h = X.HeadsetCalibration(rt, sound=sfx, input_grace_s=0.0)
     assert (h.geometry.y, h.geometry.scale) == pytest.approx((Y, SCALE))
     h.handle_input(x, (1.0, -1.0, (0.0, 0.0), (False, False)), 0.05, 0.0)    # left up: bigger, right down
     assert h.geometry.scale > SCALE and h.geometry.y < Y
@@ -187,7 +187,7 @@ def test_flow_adjust_capture_done(qt):
 def test_back_returns_to_step_one(qt):
     from opencymple.ui import xr_overlay as X
     rt, x = FakeRuntime(), FakeXr()
-    h = X.HeadsetCalibration(rt)
+    h = X.HeadsetCalibration(rt, input_grace_s=0.0)
     press(h, x)
     rt.started.wait(2)
     h._prep.join(2)
@@ -230,27 +230,22 @@ def test_recenter_overlay_flow(qt):
             self.recentered += 1
             return self.result
 
-    # Success path: always centered at (0, 1), ignores sticks, trigger starts recenter, reaches DONE without saving geometry
+    # Success path: adjusts height, trigger starts recenter, saves geometry and reaches DONE
     rt = RecenterRuntime({0: {"gaze": "ok"}, 1: {"gaze": "ok"}})
     x, sfx = FakeXr(), FakeSound()
-    h = X.HeadsetCalibration(rt, mode="recenter", sound=sfx)
+    h = X.HeadsetCalibration(rt, mode="recenter", sound=sfx, input_grace_s=0.0)
     assert h.state == X.CAPTURE and h.current_point() == 0
-    assert (h.geometry.y, h.geometry.scale) == (0.0, 1.0)
-    lines = h.text_lines()
-    assert "Recenter eyes" == lines[0][0]
-    assert all("stick" not in t.lower() and "height" not in t.lower() and "close" not in t.lower() for t, _, _ in lines)
+    assert "Recenter eyes" == h.text_lines()[0][0]
     quads = h.layout(x, "main", "glow", "text", 0.0)
     assert [q[0] for q in quads] == ["main", "glow", "text"]
-    assert quads[0][1:4] == (0.0, 0.0, -G.DISTANCE_M)
-    assert quads[1][1:4] == pytest.approx((0.0, 0.0, -G.DISTANCE_M + 0.005))
-    h.handle_input(x, (1.0, 1.0, (0.0, 0.0), (False, False)), 0.05, 0.0)
-    assert (h.geometry.y, h.geometry.scale) == (0.0, 1.0)
+    h.handle_input(x, (0.0, 1.0, (0.0, 0.0), (False, False)), 0.05, 0.0)
+    assert h.geometry.y > Y
     press(h, x, inp_hand=0)
     assert h.state == X.PREPARING
     assert sfx.played == ["trigger"]
     h._prep.join(2)
     h._prepared(x, now=5.0)
-    assert rt.recentered == 1 and rt.geometry is None
+    assert rt.recentered == 1 and rt.geometry == (h.geometry.y, h.geometry.scale)
     assert h.state == X.DONE and h.done_at == 5.0 + X.DONE_CLOSE_S
     assert x.pulses == [0]
     assert sfx.played == ["trigger", "done"]
@@ -258,7 +253,7 @@ def test_recenter_overlay_flow(qt):
     # Failure path: keeps overlay open in CAPTURE for retry, B closes
     rt_bad = RecenterRuntime({0: "eye is closed or half closed", 1: "no fresh eye input"})
     x_bad, sfx_bad = FakeXr(), FakeSound()
-    h_bad = X.HeadsetCalibration(rt_bad, mode="recenter", sound=sfx_bad)
+    h_bad = X.HeadsetCalibration(rt_bad, mode="recenter", sound=sfx_bad, input_grace_s=0.0)
     press(h_bad, x_bad, inp_hand=1)
     assert sfx_bad.played == ["trigger"]
     h_bad._prep.join(2)
@@ -267,3 +262,41 @@ def test_recenter_overlay_flow(qt):
     assert sfx_bad.played == ["trigger", "error"]
     h_bad.handle_input(x_bad, (0.0, 0.0, (0.0, 0.0), (False, True)), 0.01, 1.1)
     assert h_bad._stop.is_set()
+
+
+def test_ignores_controller_inputs_for_one_second(qt):
+    from opencymple.ui import xr_overlay as X
+
+    class RecenterRuntime(FakeRuntime):
+        def recenter(self, wait=True):
+            return {0: {"gaze": "ok"}, 1: {"gaze": "ok"}}
+
+    # Calibration mode: sticks, trigger (even if held past 1 s), and B are ignored during the first 1 s
+    rt, x, sfx = FakeRuntime(), FakeXr(), FakeSound()
+    h = X.HeadsetCalibration(rt, mode="precise", sound=sfx)
+    h.handle_input(x, (1.0, -1.0, (0.0, 1.0), (False, True)), 0.05, 10.0)
+    h.handle_input(x, (1.0, -1.0, (0.0, 1.0), (False, True)), 0.05, 10.99)
+    assert (h.geometry.y, h.geometry.scale) == pytest.approx((Y, SCALE))
+    assert h.state == X.ADJUST and not h._stop.is_set() and sfx.played == []
+    # Still held past 1 s: does not fire until released and pressed again
+    h.handle_input(x, (0.0, 0.0, (0.0, 1.0), (False, True)), 0.05, 11.05)
+    assert h.state == X.ADJUST and not h._stop.is_set()
+    h.handle_input(x, (0.0, 0.0, (0.0, 0.0), (False, False)), 0.05, 11.10)
+    h.handle_input(x, (1.0, 0.0, (0.0, 1.0), (False, False)), 0.05, 11.15)
+    assert h.geometry.scale > SCALE and h.state == X.PREPARING
+    assert sfx.played == ["trigger"]
+    rt.started.wait(2)
+    h._prep.join(2)
+
+    # Recenter mode: stick, trigger, and B are ignored during the first 1 s, then work at >= 1 s
+    rt_r, x_r, sfx_r = RecenterRuntime(), FakeXr(), FakeSound()
+    h_r = X.HeadsetCalibration(rt_r, mode="recenter", sound=sfx_r)
+    h_r.handle_input(x_r, (0.0, 1.0, (0.0, 1.0), (False, True)), 0.05, 2.0)
+    h_r.handle_input(x_r, (0.0, 1.0, (0.0, 0.0), (False, False)), 0.05, 2.95)
+    assert h_r.geometry.y == pytest.approx(Y)
+    assert h_r.state == X.CAPTURE and not h_r._stop.is_set() and sfx_r.played == []
+    h_r.handle_input(x_r, (0.0, 1.0, (0.0, 0.0), (False, False)), 0.05, 3.0)
+    assert h_r.geometry.y > Y
+    press(h_r, x_r, inp_hand=0, now=3.05)
+    assert h_r.state == X.PREPARING and sfx_r.played == ["trigger"]
+    h_r._prep.join(2)
