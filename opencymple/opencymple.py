@@ -33,7 +33,7 @@ def _parser():
     p.add_argument("--loop", action="store_true", help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="command", metavar="COMMAND")
     c = sub.add_parser("calibrate", help="start a gaze calibration")
-    c.add_argument("mode", choices=("precise"),
+    c.add_argument("mode", nargs="?", default="precise", choices=("precise",),
                    help="13 points overlay")
     sub.add_parser("recenter", help="recenter both eyes: look straight ahead with relaxed eyes")
     t = sub.add_parser("tracking", help="enable, disable, or toggle eye and mouth tracking")
