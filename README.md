@@ -1,6 +1,8 @@
-<img src="opencymple/resources/opencymple.svg" alt="OpenCymple logo" width="80" height="80" />
-
-# OpenCymple
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/logo/opencymple-readme-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="design/logo/opencymple-readme-light.svg" />
+  <img src="design/logo/opencymple-readme-light.svg" alt="OpenCymple" height="72" />
+</picture>
 
 Native Linux runtime for **Project Cymple** eye and face trackers.
 
