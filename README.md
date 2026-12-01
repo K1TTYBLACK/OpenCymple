@@ -33,7 +33,7 @@ Discord server: https://discord.gg/t5fUd2eQCH
 
 Download the latest AppImage from [Releases](https://github.com/K1TTYBLACK/OpenCymple/releases), then install it using one of the following methods:
 
-- **With an AppImage manager (recommended):** Install it using **Shelly** or **GearLever**.
+- **With an AppImage manager (recommended):** Install it using **[Shelly](https://www.seafoam-labs.org/shelly-alpm/)** or **[GearLever](https://flathub.org/en/apps/it.mijorus.gearlever)**.
 - **Manually:** Make it executable and run it from the terminal:
   ```bash
   chmod +x OpenCymple-*.AppImage
