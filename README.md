@@ -1,10 +1,12 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="design/logo/opencymple-readme-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="design/logo/opencymple-readme-light.svg" />
-  <img src="design/logo/opencymple-readme-light.svg" alt="OpenCymple" height="72" />
-</picture>
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/logo/opencymple-readme-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="design/logo/opencymple-readme-light.svg" />
+    <img src="design/logo/opencymple-readme-light.svg" alt="OpenCymple" height="72" />
+  </picture>
 
-Native Linux runtime for **Project Cymple** eye and face trackers.
+  <p>Native Linux runtime for <strong>Project Cymple</strong> eye and face trackers.</p>
+</div>
 
 OpenCymple receives your tracker's camera streams, runs Cymple's neural network models locally on Linux, and sends eye and mouth tracking directly to VRChat over OSC—no Windows app, Wine, or SteamVR needed.
 
