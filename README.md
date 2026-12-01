@@ -18,6 +18,7 @@ Discord server: https://discord.gg/t5fUd2eQCH
 - **Direct VRChat OSC output** — Sends VRCFaceTracking-compatible parameters, VRChat native eye tracking, and native face tracking, with automatic avatar detection via OSCQuery or your Proton config.
 - **In-headset calibration** — 13-point gaze calibration overlay rendered directly inside your headset via OpenXR (works with WiVRn), plus quick recentering.
 - **WiVRn integration** — Optionally register OpenCymple in your desktop menu and WiVRn's application list.
+- **CLI available** — Bind WayVR watch buttons or hotkeys to calibrate, recenter, toggle tracking, etc.
 
 <table>
   <tr>
