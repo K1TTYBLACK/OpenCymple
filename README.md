@@ -17,6 +17,14 @@ OpenCymple receives your tracker's camera streams, runs Cymple's neural network 
 - **In-headset calibration** — 13-point gaze calibration overlay rendered directly inside your headset via OpenXR (works with WiVRn), plus quick recentering.
 - **WiVRn integration** — Optionally register OpenCymple in your desktop menu and WiVRn's application list.
 
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/quick.png" alt="OpenCymple Quick tab" /><br /><sub><strong>Quick</strong> — toggles, calibration &amp; live values</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/gaze.png" alt="OpenCymple Gaze tab" /><br /><sub><strong>Gaze</strong> — smoothing, squint comp &amp; ROI</sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/amplitudes.png" alt="OpenCymple Amplitudes tab" /><br /><sub><strong>Amplitudes</strong> — per-expression tuning</sub></td>
+  </tr>
+</table>
+
 ## Quick Start
 
 ### Option 1: Install the latest AppImage from Releases
