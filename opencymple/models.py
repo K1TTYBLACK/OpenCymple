@@ -1,14 +1,23 @@
 """Load Cymple's obfuscated ONNX models straight from the shipped model/*.bin files.
 
-Scheme (cympleface.dll sub_18004d7f0 / sub_180049900 / sub_180049d50):
-  file  = salt[16] || ciphertext
-  h     = FNV-1a-64(passphrase || salt)
-  state = [h, h ^ 0x9e3779b97f4a7c15]; discard 10 xorshift128+ outputs
-  plain = ciphertext XOR little-endian xorshift128+ stream (last partial word: low bytes)
+Supports both container formats:
+- Legacy v1 (cympleface.dll <= 4.x):
+    file  = salt[16] || ciphertext
+    h     = FNV-1a-64(passphrase || salt)
+    state = [h, h ^ 0x9e3779b97f4a7c15]; discard 10 xorshift128+ outputs
+    plain = ciphertext XOR little-endian xorshift128+ stream (last partial word: low bytes)
+- v2 CYMMDL02 (cympleface.dll 4.21.9+):
+    header[64] = magic("CYMMDL02") | version(u32=2) | model_id(u32) | key_id(u32=1)
+                 | payload_len(u64) | salt[16] | nonce[12] | reserved[8]=0
+    body       = ciphertext[payload_len] || gcm_tag[16]
+    key        = HKDF-SHA256(salt, root_key[model_id], "Cymple/model/v2\\0" || model_id || key_id)
+    plain      = AES-256-GCM(key, nonce, aad=header, ct=body)
 
 Decrypted bytes only ever live in memory and are handed to ONNX Runtime directly, as the
 original does.
 """
+import hashlib
+import hmac
 import logging
 import os
 import struct
@@ -18,10 +27,17 @@ from dataclasses import dataclass
 
 import numpy as np
 import onnxruntime as ort
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 log = logging.getLogger(__name__)
 
 M64 = (1 << 64) - 1
+V2_MAGIC = b"CYMMDL02"
+V2_HEADER_LEN = 0x40
+V2_TAG_LEN = 0x10
+V2_KEY_ID = 1
+V2_MAX_PAYLOAD = 0x10000000
+V2_INFO_PREFIX = b"Cymple/model/v2\x00"
 
 
 @dataclass(frozen=True)
@@ -29,15 +45,34 @@ class ModelSpec:
     file: str
     passphrase: str
     input_size: int
+    model_id: int
+    v2_key: bytes
 
 
 SPECS = {
-    "eye_roi": ModelSpec("model0.bin", "Project_Cymple_Face_Eye_Roi", 64),
-    "eye_landmark": ModelSpec("model2.bin", "Project_Cymple_Face_Eye_Landmark", 96),
-    "mouth_roi": ModelSpec("model3.bin", "Project_Cymple_Face_MouthV1_Roi", 96),
-    "mouth_v1": ModelSpec("model4.bin", "Cymple_Face_Mouth_Blendshapes_V1", 96),
-    "mouth_v2": ModelSpec("model6.bin", "Cymple_Face_Mouth_Blendshapes_V2", 96),
+    "eye_roi": ModelSpec(
+        "model0.bin", "Project_Cymple_Face_Eye_Roi", 64, 0,
+        bytes.fromhex("38e04bc08d7639bdc2e625605d64ee8bcfc1ffb2ab44d9f6283a289173c59495"),
+    ),
+    "eye_landmark": ModelSpec(
+        "model2.bin", "Project_Cymple_Face_Eye_Landmark", 96, 2,
+        bytes.fromhex("b9ced529c8a9a1320113c938f7660cba6f775e45a888969c25a83a4b10adeb36"),
+    ),
+    "mouth_roi": ModelSpec(
+        "model3.bin", "Project_Cymple_Face_MouthV1_Roi", 96, 3,
+        bytes.fromhex("b44cfcc0afe957a9881ac417a28d3838d59721cfc01082f425f8a90bef545a16"),
+    ),
+    "mouth_v1": ModelSpec(
+        "model4.bin", "Cymple_Face_Mouth_Blendshapes_V1", 96, 4,
+        bytes.fromhex("10d196e16260193904855775f7d90324ce6f57b050bdf693f078b282eee5d98d"),
+    ),
+    "mouth_v2": ModelSpec(
+        "model6.bin", "Cymple_Face_Mouth_Blendshapes_V2", 96, 6,
+        bytes.fromhex("f3313b8d39bd670f1b18daa1771f7de24a8c4f2c01035b18e9dff6c8dbe82dd9"),
+    ),
 }
+
+_V2_KEYS = {s.model_id: s.v2_key for s in SPECS.values()}
 
 # Friendly names for --provider; "auto" stays on CPU because these models are 64-96 px and
 # 1.3-4.9 M parameters, where GPU dispatch costs more than it saves.
@@ -51,7 +86,8 @@ PROVIDERS = {
 }
 
 
-def decrypt(data, passphrase):
+def decrypt_v1(data, passphrase):
+    """Decrypt legacy Cymple v1 model container (FNV-1a-64 + xorshift128+)."""
     salt, body = data[:16], data[16:]
     h = 0xCBF29CE484222325
     for b in passphrase.encode() + salt:
@@ -81,6 +117,43 @@ def decrypt(data, passphrase):
     return bytes(out)
 
 
+def decrypt_v2(data, expected_model_id=None, key=None):
+    """Decrypt Cymple v2 CYMMDL02 model container (HKDF-SHA256 + AES-256-GCM)."""
+    if len(data) < V2_HEADER_LEN + V2_TAG_LEN + 1:
+        raise ValueError("Invalid protected model file size")
+    magic, version, model_id, key_id, payload_len = struct.unpack_from("<8sIIIQ", data, 0)
+    if magic != V2_MAGIC or version != 2 or data[0x38:0x40] != b"\x00" * 8:
+        raise ValueError("Invalid protected model header or model identity; v2 required")
+    if expected_model_id is not None and model_id != expected_model_id:
+        raise ValueError("Model identity mismatch (got %d, expected %d)" % (model_id, expected_model_id))
+    if not (1 <= payload_len <= V2_MAX_PAYLOAD) or len(data) != V2_HEADER_LEN + V2_TAG_LEN + payload_len:
+        raise ValueError("Invalid protected model size")
+    if key_id != V2_KEY_ID:
+        raise ValueError("Unknown model key ID: %d" % key_id)
+    root_key = key if key is not None else _V2_KEYS.get(model_id)
+    if root_key is None:
+        raise ValueError("Unknown model ID: %d" % model_id)
+    salt = data[0x1C:0x2C]
+    nonce = data[0x2C:0x38]
+    aad = data[:V2_HEADER_LEN]
+    prk = hmac.new(salt, root_key, hashlib.sha256).digest()
+    info = V2_INFO_PREFIX + data[0x0C:0x14] + b"\x01"
+    aes_key = hmac.new(prk, info, hashlib.sha256).digest()
+    try:
+        return AESGCM(aes_key).decrypt(nonce, data[V2_HEADER_LEN:], aad)
+    except Exception as e:
+        raise ValueError("Model authentication failed") from e
+
+
+def decrypt(data, passphrase=None, expected_model_id=None):
+    """Decrypt either v2 (CYMMDL02) or legacy v1 Cymple model bytes."""
+    if data[:8] == V2_MAGIC:
+        return decrypt_v2(data, expected_model_id=expected_model_id)
+    if passphrase is None:
+        raise ValueError("Passphrase required for legacy v1 model format")
+    return decrypt_v1(data, passphrase)
+
+
 def resolve_providers(name):
     available = ort.get_available_providers()
     if name in (None, "auto", "cpu"):
@@ -99,8 +172,6 @@ class Model:
     def __init__(self, name, model_dir, providers=("CPUExecutionProvider",), threads=1):
         self.name, self.spec = name, SPECS[name]
         path = os.path.join(model_dir, self.spec.file)
-        with open(path, "rb") as f:
-            plain = decrypt(f.read(), self.spec.passphrase)
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
@@ -109,6 +180,8 @@ class Model:
         opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
         opts.log_severity_level = 3
         try:
+            with open(path, "rb") as f:
+                plain = decrypt(f.read(), self.spec.passphrase, expected_model_id=self.spec.model_id)
             self.session = ort.InferenceSession(plain, sess_options=opts, providers=list(providers))
         except Exception as e:
             raise RuntimeError("%s (%s) did not load; wrong file or passphrase?" % (path, e)) from e

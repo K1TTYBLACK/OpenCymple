@@ -57,7 +57,7 @@ cat > "$APPDIR/AppRun" <<'RUN'
 HERE="$(dirname "$(readlink -f "$0")")"
 unset PYTHONHOME PYTHONPATH PYTHONSTARTUP
 export PYTHONNOUSERSITE=1
-exec "$HERE/usr/python/bin/python3" -m opencymple.opencymple "$@"
+exec "$HERE/usr/python/bin/python3" -P -m opencymple.opencymple "$@"
 RUN
 chmod +x "$APPDIR/AppRun"
 
